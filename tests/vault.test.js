@@ -270,16 +270,16 @@ const supjavPosts = [
 test('supjav posts keep the page reading order: newest sort matches top-left to bottom-right, skip existing URLs', async () => {
   const f = fixture(0); await f.service.ready;
   const first = await f.service.addCollected({ posts: supjavPosts });
-  assert.deepEqual(first, { added: 3, skipped: 0, verified: 3 });
+  assert.deepEqual(first, { added: 3, skipped: 0, updated: 0, empty: 2, verified: 3 });
   const { items } = await f.db.snapshot();
   const bySaved = [...items].sort((a, b) => a.createdAt - b.createdAt);
   assert.deepEqual(bySaved.map(i => i.supjav.id), ['200', '100', '300']);
   assert.ok(items.every(i => i.status === 'unread' && i.tags[0] === 'supjav' && i.sources.length === 0 && !i.warning));
   const newest = await f.service.list({ sort: 'newest', status: 'active' });
-  assert.deepEqual(newest.items.map(i => i.title), ['新しい', '古い', '中間']);
+  assert.deepEqual(newest.items.map(i => i.title), ['新しい', '中間', '古い'], 'newest = post date order');
   await f.service.mutate({ ids: [bySaved[0].id], action: 'delete' });
   const again = await f.service.addCollected({ posts: [...supjavPosts, { id: '400', url: 'https://supjav.com/ja/400.html', title: '最新', date: '2026-11-26' }, { id: '9', url: 'https://evil.invalid/9.html', title: 'x' }] });
-  assert.deepEqual(again, { added: 1, skipped: 3, verified: 4 }, 'existing (even trashed) URLs are not re-added; foreign URLs ignored');
+  assert.deepEqual([again.added, again.skipped, again.verified], [1, 3, 4], 'existing (even trashed) URLs are not re-added; foreign URLs ignored');
   const top = await f.service.list({ sort: 'newest', status: 'active' });
   assert.equal(top.items[0].title, '最新');
   validateBackup(JSON.parse(JSON.stringify(await f.service.exportJSON())));
@@ -370,4 +370,57 @@ test('vault work mode: plain close keeps unread and skips, nyaa close completes'
   // 탭 작업이면 downloaded는 아무것도 안 함
   await f.service.setAutoSync({enabled:true,mode:'tab'});
   assert.equal(await f.service.downloaded(3),false);
+});
+
+test('capture reads supjav thumbnail/date from loaded post tabs only; discarded tabs stay empty', async () => {
+  const f = fixture(0); await f.service.ready;
+  const tab = (id, url, extra = {}) => ({ id, windowId: 1, index: id, url, title: 't' + id, pinned: false, mutedInfo: { muted: false }, cookieStoreId: null, incognito: false, status: 'complete', ...extra });
+  f.tabs.push(tab(1, 'https://supjav.com/ja/500.html'), tab(2, 'https://supjav.com/ja/600.html', { discarded: true }), tab(3, 'https://example.invalid/x'));
+  const asked = [];
+  f.api.tabs.executeScript = async id => { asked.push(id); return [{ og: 'https://img.supjav.com/images/500.jpg', published: '2026-11-20T10:00:00+09:00' }]; };
+  const r = await f.service.capture({ scope: 'all', windowId: 1, dedupe: true });
+  assert.deepEqual([r.metaRead, r.metaMissed], [1, 1]);
+  assert.deepEqual(asked, [1], 'discarded and non-supjav tabs are not read');
+  const by = Object.fromEntries((await f.db.snapshot()).items.map(i => [i.url, i]));
+  assert.deepEqual(by['https://supjav.com/ja/500.html'].supjav, { id: '500', thumb: 'https://img.supjav.com/images/500.jpg', date: '2026-11-20' });
+  assert.ok(by['https://supjav.com/ja/500.html'].tags.includes('supjav'));
+  assert.deepEqual(by['https://supjav.com/ja/600.html'].supjav, { id: '600', thumb: null, date: null });
+  assert.equal(by['https://example.invalid/x'].supjav, undefined);
+});
+
+
+test('list collection updates changed site fields (title/thumb/date) but keeps user fields', async () => {
+  const f = fixture(0); await f.service.ready;
+  const at = Date.now();
+  const base = { status: 'done', note: 'memo', tags: ['mine'], createdAt: at, updatedAt: at, lastViewedAt: null, completedAt: at, deletedAt: null, warning: false, sources: [] };
+  await f.db.commit({ items: [{ ...base, id: 'b', url: 'https://supjav.com/800.html', title: 'old', supjav: { id: '800', thumb: 'https://img.supjav.com/old.jpg', date: null } }] });
+  const r = await f.service.addCollected({ posts: [{ id: '800', url: 'https://supjav.com/ja/800.html', title: 'new', thumb: 'https://img.supjav.com/new.jpg', date: '2026-11-02' }] });
+  assert.deepEqual([r.added, r.updated, r.empty], [0, 1, 0]);
+  const b = (await f.db.snapshot()).items[0];
+  assert.deepEqual([b.title, b.supjav.thumb, b.supjav.date, b.status, b.note], ['new', 'https://img.supjav.com/new.jpg', '2026-11-02', 'done', 'memo']);
+  assert.ok(b.tags.includes('mine') && b.tags.includes('supjav'));
+});
+
+test('per-date number: full block from bottom, cut bottom continues above known, cut top only when date unnumbered', async () => {
+  const f = fixture(0); await f.service.ready;
+  const post = (id, date, block, pos, top, bottom) => ({ id, url: `https://supjav.com/ja/${id}.html`, title: 't' + id, date, day: { block, pos, top, bottom } });
+  // 읽은 순서(위→아래): 30일 3개(경계 모두 봄), 29일 2개(아래 잘림, 아직 번호 없음 → 비워 둠)
+  await f.service.addCollected({ posts: [post('3', '2026-11-30', 0, 2, true, true), post('2', '2026-11-30', 0, 1, true, true), post('1', '2026-11-30', 0, 0, true, true), post('9', '2026-11-29', 1, 1, true, false), post('8', '2026-11-29', 1, 0, true, false)] });
+  let seq = Object.fromEntries((await f.db.snapshot()).items.map(i => [i.supjav.id, i.supjav.seq]));
+  assert.deepEqual([seq['1'], seq['2'], seq['3'], seq['9'], seq['8']], [1, 2, 3, undefined, undefined]);
+  // 새 글만 수집: 30일 위쪽 2개 새 글 + 이미 번호 있는 3, 아래 잘림 → 4, 5
+  await f.service.addCollected({ posts: [post('5', '2026-11-30', 0, 2, true, false), post('4', '2026-11-30', 0, 1, true, false), post('3', '2026-11-30', 0, 0, true, false)] });
+  seq = Object.fromEntries((await f.db.snapshot()).items.map(i => [i.supjav.id, i.supjav.seq]));
+  assert.deepEqual([seq['3'], seq['4'], seq['5']], [3, 4, 5]);
+  const list = await f.service.list({ sort: 'newest', status: 'active' });
+  assert.deepEqual(list.items.map(i => i.supjav.id).slice(0, 5), ['5', '4', '3', '2', '1']);
+});
+
+test('newest = post date; same date by seq, list-collected without seq by saved time, else post id; no date last', async () => {
+  const { newestCompare } = await import('../extension/model.js');
+  const it = (id, createdAt, supjav, sources = []) => ({ id, createdAt, supjav, sources });
+  const tab = [{ tabId: 1 }];
+  const items = [it('plain-old', 1, undefined, tab), it('plain-new', 9, undefined, tab), it('a', 2, { id: '10', date: '2026-11-01', seq: 1 }), it('b', 3, { id: '30', date: '2026-11-01', seq: 2 }),
+    it('d', 5, { id: '5', date: '2026-11-02' }, tab), it('x', 7, { id: '1', date: '2026-11-03' }), it('y', 6, { id: '2', date: '2026-11-03' })];
+  assert.deepEqual(items.sort(newestCompare).map(i => i.id), ['x', 'y', 'd', 'b', 'a', 'plain-new', 'plain-old']);
 });

@@ -1,4 +1,5 @@
-import { check, source, sourceKey, sameTab, newItem, queryItems, validateBackup, restricted } from './model.js';
+import { check, source, sourceKey, sameTab, newItem, queryItems, validateBackup, restricted, newestCompare } from './model.js';
+import { POST_META_SCRIPT, parsePostMeta, fillSupjav, applyListPost, postId } from './collector.js';
 
 async function digest(value) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(value)));
@@ -102,9 +103,8 @@ export class VaultService {
   // 작업 중 다음 항목 열기: 정렬 순서에서 방금 끝낸 항목 다음(없으면 앞쪽) 미완료. 보관함 작업은 건너뛴 항목 제외, 남은 게 없으면 작업 종료
   async openNext(items,doneIds,windowId) {
     let opened=null, nextFailed=false, finished=false;
-    const ordered=[...items].sort((a,b)=>a.createdAt-b.createdAt || a.id.localeCompare(b.id));
-    // 최신순으로 볼 때는 화면 아래쪽(더 오래 저장된 항목)으로 진행한다.
-    if(this.workOrder==='newest') ordered.reverse();
+    // 최신순(포스트 날짜순)이면 화면 아래쪽으로, 저장 순서면 저장 시각 순으로 진행한다.
+    const ordered=[...items].sort(this.workOrder==='newest' ? newestCompare : (a,b)=>a.createdAt-b.createdAt || a.id.localeCompare(b.id));
     const positions=ordered.map((i,n)=>doneIds.has(i.id)?n:-1).filter(n=>n>=0);
     const firstIndex=Math.min(...positions), lastIndex=Math.max(...positions);
     const vault=this.workMode==='vault';
@@ -148,8 +148,22 @@ export class VaultService {
     const sources = await this.collect(scope, windowId);
     const loading = this.skippedLoading || 0;
     check(sources.length > 0, loading ? `저장 대상 탭이 없습니다(로딩 중 ${loading}개 제외).` : '저장 대상 탭이 없습니다.');
-    const saved = await this.saveSources(sources, scope, dedupe);
-    return { ...saved, created: saved.reused ? 0 : saved.created, loading };
+    const meta = await this.readPostMeta(sources);
+    const saved = await this.saveSources(sources, scope, dedupe, meta.map);
+    return { ...saved, created: saved.reused ? 0 : saved.created, loading, metaRead: meta.read, metaMissed: meta.missed };
+  }
+  // supjav 글 탭만, 이미 뜬 페이지에서 썸네일·날짜를 읽는다(새로 받지 않음). 내용이 안 올라온 탭(discarded)은 건너뛴다.
+  async readPostMeta(sources) {
+    const map = new Map(); let read = 0, missed = 0;
+    await Promise.all(sources.filter(s => postId(s.url)).map(async s => {
+      let r = null;
+      if (!s.discarded) {
+        const timer = new Promise(resolve => setTimeout(() => resolve(null), 2000));
+        r = await Promise.race([this.api.tabs.executeScript(s.tabId, { code: POST_META_SCRIPT }).then(([v]) => parsePostMeta(v), () => null), timer]);
+      }
+      if (r && (r.thumb || r.date)) { read++; map.set(s.url, r); } else missed++;
+    }));
+    return { map, read, missed };
   }
   async preview({ scope, windowId, dedupe }) {
     const sources = await this.collect(scope, windowId);
@@ -171,7 +185,7 @@ export class VaultService {
     check(fresh.length > 0, '저장 대상 탭이 없습니다.');
     return this.saveSources(fresh, p.scope, p.dedupe);
   }
-  async saveSources(fresh, scope, dedupeOption) {
+  async saveSources(fresh, scope, dedupeOption, meta = new Map()) {
     const p = { scope, dedupe: !!dedupeOption };
     const state = await this.db.snapshot();
     const fingerprint = await digest({ session: this.session, dedupe: p.dedupe, sources: fresh });
@@ -190,6 +204,7 @@ export class VaultService {
       if (!item && p.dedupe) item = byUrl.get(s.url);
       if (!item) { item = newItem(s, now + created / 10000); created++; byId.set(item.id,item); byUrl.set(s.url,item); }
       else if (!item.sources.some(old => JSON.stringify(old) === JSON.stringify(s))) item.sources.push(s);
+      if (postId(s.url)) fillSupjav(item, meta.get(s.url) || {});
       changed.set(item.id,item);
       cps.push({ id: key, itemId: item.id }); refs.push({ itemId: item.id, source: s });
     }
@@ -297,21 +312,42 @@ export class VaultService {
     check(Array.isArray(posts) && posts.length <= 10000, '수집 결과가 올바르지 않습니다.');
     const { items } = await this.db.snapshot();
     const urls = new Set(items.map(i => i.url));
+    const byPost = new Map(items.flatMap(i => { const id = i.supjav?.id || postId(i.url); return id ? [[String(id), i]] : []; }));
     const ordered = posts.filter(p => p && typeof p.url === 'string' && /^https:\/\/supjav\.com\//.test(p.url) && typeof p.title === 'string')
       .reverse(); // 화면 읽은 순서(좌상단→우하단→다음 쪽)를 거꾸로 넣어 최신순 = supjav 화면 순서
     const base = Math.max(Date.now(), ...items.map(i => i.createdAt + 1)), created = [];
+    // 날짜별 번호(seq): 그날 먼저 올라온 글(화면에서 그 날짜 맨 아래)이 1. 경계를 다 본 날짜만 새로 매김.
+    const blocks = new Map();
+    for (const p of ordered) if (p.day && p.date) { if (!blocks.has(p.day.block)) blocks.set(p.day.block, []); blocks.get(p.day.block).push(p); }
+    const cur = p => byPost.get(String(p.id))?.supjav?.seq;
+    for (const ps of blocks.values()) {
+      const { top, bottom } = ps[0].day;
+      if (top && bottom) { for (const p of ps) p.seq = p.day.pos + 1; continue; }
+      if (top) { // 아래가 잘림: 번호 있는 글보다 위의 글만 이어서
+        const known = ps.filter(p => cur(p) != null);
+        if (!known.length) continue;
+        const topPos = Math.max(...known.map(p => p.day.pos)), max = Math.max(...known.map(cur));
+        for (const p of ps) if (p.day.pos > topPos) p.seq = max + p.day.pos - topPos;
+      } else if (bottom && !items.some(i => i.supjav?.date === ps[0].date && i.supjav?.seq != null)) for (const p of ps) p.seq = p.day.pos + 1; // 위가 잘림: 그 날짜에 번호가 하나도 없을 때만
+    }
+    const filled = new Map();
     for (const p of ordered) {
+      const have = byPost.get(String(p.id)) || (urls.has(p.url) && items.find(i => i.url === p.url));
+      if (have) { if (!filled.has(have.id) && applyListPost(have, p)) filled.set(have.id, have); continue; }
       if (urls.has(p.url)) continue;
       urls.add(p.url);
       const at = base + created.length;
-      created.push({ id: crypto.randomUUID(), url: p.url, title: p.title.slice(0, 1000), status: 'unread', note: '', tags: ['supjav'], createdAt: at, updatedAt: at, lastViewedAt: null, completedAt: null, deletedAt: null, warning: false, sources: [], supjav: { id: p.id, thumb: p.thumb || null, date: p.date || null } });
+      created.push({ id: crypto.randomUUID(), url: p.url, title: p.title.slice(0, 1000), status: 'unread', note: '', tags: ['supjav'], createdAt: at, updatedAt: at, lastViewedAt: null, completedAt: null, deletedAt: null, warning: false, sources: [], supjav: { id: p.id, thumb: p.thumb || null, date: p.date || null, ...(p.seq != null ? { seq: p.seq } : {}) } });
     }
     if (created.length) await this.db.commit({ items: created }, {}, { op: 'merge' });
+    if (filled.size) await this.db.commit({ items: [...filled.values()] });
     // 로컬 검증: 다시 읽어서 이번 수집 주소마다 항목이 있는지 대조(휴지통 항목도 있음으로 침)
-    const stored = new Set((await this.db.snapshot()).items.map(i => i.url));
-    const missing = ordered.filter(p => !stored.has(p.url)).length;
+    const after = (await this.db.snapshot()).items;
+    const stored = new Set([...after.map(i => i.url), ...after.flatMap(i => { const id = i.supjav?.id || postId(i.url); return id ? ['#' + id] : []; })]);
+    const missing = ordered.filter(p => !stored.has(p.url) && !stored.has('#' + p.id)).length;
     check(!missing, `로컬 저장 검증 실패: ${missing}개가 보관함에 없습니다.`);
-    return { added: created.length, skipped: ordered.length - created.length, verified: ordered.length };
+    const empty = (await this.db.snapshot()).items.filter(i => i.deletedAt === null && (i.supjav?.id || postId(i.url)) && (!i.supjav?.thumb || !i.supjav?.date)).length;
+    return { added: created.length, skipped: ordered.length - created.length, updated: filled.size, empty, verified: ordered.length };
   }
   async prepareEmptyTrash() {
     const {items}=await this.db.snapshot();

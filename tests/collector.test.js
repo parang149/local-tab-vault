@@ -141,3 +141,17 @@ test('current tab loader stops if the user moves or closes the tab', async () =>
   const c2 = new Collector(new CollectorDB(`test-${dbCount++}`), { parse, delay: async () => closed.close() });
   assert.equal((await c2.collect({ loader: currentTabLoader(closed.api, 7), maxPages: 3 })).reason, 'tab-closed');
 });
+
+test('fill mode keeps paging past known posts and stops when no empty items remain', async () => {
+  const { Collector, parsePostMeta } = await import('../extension/collector.js');
+  assert.deepEqual(parsePostMeta({ og: 'https://evil.invalid/a.jpg', img: 'https://img.supjav.com/b.jpg', meta: '2026/11/03 views' }), { thumb: 'https://img.supjav.com/b.jpg', date: '2026-11-03' });
+  const html = ids => `<html><body>${ids.map(id => `<div class="post"><a class="img" href="https://supjav.com/ja/${id}.html" title="t${id}"><img data-original="https://img.supjav.com/${id}.jpg"></a><div class="meta">2026/11/01</div></div>`).join('')}</body></html>`;
+  const pages = { 1: html([1, 2]), 2: html([3, 4]), 3: html([5, 6]) };
+  const store = []; const db = { all: async () => store, put: async () => {} };
+  const { JSDOM } = await import('jsdom');
+  const c = new Collector(db, { parse: h => new JSDOM(h).window.document, delay: async () => {} });
+  const loader = { load: async url => { const n = Number(/page\/(\d+)/.exec(url)?.[1] || 1); return { ok: true, status: 200, html: pages[n] || html([]) }; } };
+  const r = await c.collect({ loader, mode: 'fill', maxPages: 10, known: new Set(['1', '2', '3', '4', '5', '6']), missing: new Set(['3']) });
+  assert.equal(r.reason, 'filled');
+  assert.equal(r.pages, 2, 'did not stop on page 1 although nothing new');
+});

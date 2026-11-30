@@ -33,7 +33,9 @@ async function startHere({ windowId, mode, untilDate, maxPages }) {
   const loader = currentTabLoader(browser, tab.id, { onChallenge: () => notify({ type: 'supjav-challenge' }) });
   const { items } = await service.db.snapshot();
   const known = new Set(items.flatMap(i => { const id = i.supjav?.id || postId(i.url); return id ? [String(id)] : []; }));
-  collector.collect({ loader, startPage, mode, untilDate, maxPages, known, onProgress: p => notify({ type: 'supjav-progress', ...p }) })
+  const missing = new Set(items.filter(i => i.deletedAt === null && (!i.supjav?.thumb || !i.supjav?.date)).flatMap(i => { const id = i.supjav?.id || postId(i.url); return id ? [String(id)] : []; }));
+  if (mode === 'fill' && !missing.size) throw new Error('썸네일·날짜가 빈 supjav 항목이 없습니다.');
+  collector.collect({ loader, startPage, mode, untilDate, maxPages, known, missing: mode === 'fill' ? missing : null, onProgress: p => notify({ type: 'supjav-progress', ...p }) })
     .then(async ({ posts, ...result }) => {
       try { result.vault = await service.ready.then(() => service.run(() => service.addCollected({ posts }))); }
       catch (error) { result.vaultError = error instanceof Error ? error.message : String(error); }

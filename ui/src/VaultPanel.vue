@@ -166,12 +166,12 @@ function capture() {
   if (capturing.value) return
   capturing.value = true
   void (async () => {
-    let saved: { id: string; captured: number; created: number; loading: number } | null = null
+    let saved: { id: string; captured: number; created: number; loading: number; metaRead?: number; metaMissed?: number } | null = null
     try {
       saved = await rpc('captureStart', { scope: scope.value, windowId: windowId.value, dedupe: true })
       await reload()
       const s = saved!
-      const head = `${s.captured}개 저장·검증 완료${s.loading ? ` · 로딩 중 ${s.loading}개 제외` : ''}`
+      const head = `${s.captured}개 저장·검증 완료${s.loading ? ` · 로딩 중 ${s.loading}개 제외` : ''}${s.metaRead || s.metaMissed ? ` · 썸네일 읽음 ${s.metaRead} · 못 읽음 ${s.metaMissed}` : ''}`
       if (captureConfirm.value) {
         const ok = await confirmBox({ title: `탭 ${s.captured}개를 닫을까요?`, description: `${head}. 저장 뒤 바뀐 탭은 열어 둡니다.`, confirm: '탭 닫기', danger: true })
         if (ok === null) { await rpc('captureCancel'); say(`${head} · 탭은 닫지 않았습니다.`); return }
@@ -254,12 +254,12 @@ const KEY = 'supjav-collect'
 const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') } catch { return {} } })()
 const settingsOpen = ref(localStorage.getItem('supjav-settings-open') === '1')
 watch(settingsOpen, v => localStorage.setItem('supjav-settings-open', v ? '1' : '0'))
-const collect = reactive({ mode: saved.mode === 'date' ? 'date' : 'new', maxPages: Number(saved.maxPages) || 5, untilDate: saved.untilDate || '', running: false, status: 'supjav 일본어 목록 탭을 열고 수집을 누르세요.', error: false })
-watch(() => [collect.mode, collect.maxPages, collect.untilDate], () => localStorage.setItem(KEY, JSON.stringify({ mode: collect.mode, maxPages: collect.maxPages, untilDate: collect.untilDate })))
+const collect = reactive({ mode: ['date', 'fill'].includes(saved.mode) ? saved.mode : 'new', maxPages: Number(saved.maxPages) || 5, fillPages: Number(saved.fillPages) || 150, untilDate: saved.untilDate || '', running: false, status: 'supjav 일본어 목록 탭을 열고 수집을 누르세요.', error: false })
+watch(() => [collect.mode, collect.maxPages, collect.fillPages, collect.untilDate], () => localStorage.setItem(KEY, JSON.stringify({ mode: collect.mode, maxPages: collect.maxPages, fillPages: collect.fillPages, untilDate: collect.untilDate })))
 async function startCollect() {
   if (collect.mode === 'date' && !collect.untilDate) { Object.assign(collect, { status: '날짜까지 수집하려면 날짜를 정해 주세요.', error: true }); return }
   try {
-    const r = await rpc<{ startPage: number }>('supjavStart', { windowId: windowId.value, mode: collect.mode, maxPages: Math.max(1, Math.min(100, collect.maxPages || 5)), untilDate: collect.untilDate })
+    const r = await rpc<{ startPage: number }>('supjavStart', { windowId: windowId.value, mode: collect.mode, maxPages: collect.mode === 'fill' ? Math.max(1, Math.min(200, collect.fillPages || 150)) : Math.max(1, Math.min(100, collect.maxPages || 5)), untilDate: collect.untilDate })
     Object.assign(collect, { running: true, status: `${r.startPage}쪽부터 수집을 시작합니다.`, error: false })
   } catch (e) { Object.assign(collect, { status: e instanceof Error ? e.message : String(e), error: true }) }
 }
@@ -319,7 +319,7 @@ function onMessage(m: any) {
   if (m?.type === 'vault-busy') vaultBusy.value = m.busy
   if (m?.type === 'supjav-progress') Object.assign(collect, { running: true, status: describeProgress(m), error: false })
   if (m?.type === 'supjav-challenge') Object.assign(collect, { status: '수집 탭에 Cloudflare 확인 화면이 떴습니다. 그 탭에서 직접 통과하면 이어서 수집합니다(최대 3분).', error: false })
-  if (m?.type === 'supjav-done') Object.assign(collect, { running: false, status: m.error ? m.error : '수집 완료: ' + describeRun(m.result), error: !!m.error || !['caught-up', 'date-reached', 'limit', 'stopped', 'end'].includes(m.result?.reason) })
+  if (m?.type === 'supjav-done') Object.assign(collect, { running: false, status: m.error ? m.error : '수집 완료: ' + describeRun(m.result), error: !!m.error || !['caught-up', 'date-reached', 'limit', 'stopped', 'end', 'filled'].includes(m.result?.reason) })
 }
 const onChannel = (event: MessageEvent) => { if (event.data !== 'theme') refreshSoon() }
 onMounted(() => {
@@ -375,8 +375,9 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
           <UButton v-if="!wide" size="md" color="neutral" variant="ghost" :icon="settingsOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" :aria-label="settingsOpen ? '설정 접기' : '설정 펴기'" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen" />
         </div>
         <div v-show="wide || settingsOpen" class="mt-2 flex flex-wrap items-center gap-2">
-          <USelect v-model="collect.mode" size="md" :items="[{ label: '새 글만', value: 'new' }, { label: '날짜까지', value: 'date' }]" class="w-28" aria-label="수집 범위" />
+          <USelect v-model="collect.mode" size="md" :items="[{ label: '새 글만', value: 'new' }, { label: '날짜까지', value: 'date' }, { label: '빈 칸 채우기', value: 'fill' }]" class="w-32" aria-label="수집 범위" />
           <span v-if="collect.mode === 'new'" class="flex items-center gap-1.5 whitespace-nowrap">최대 <UInputNumber v-model="collect.maxPages" size="md" :min="1" :max="100" class="w-24" aria-label="최대 쪽 수" />쪽</span>
+          <span v-else-if="collect.mode === 'fill'" class="flex items-center gap-1.5 whitespace-nowrap" title="보관함에서 썸네일·날짜가 빈 supjav 항목을 목록에서 채움. 빈 항목이 0개가 되면 멈춤">최대 <UInputNumber v-model="collect.fillPages" size="md" :min="1" :max="200" class="w-24" aria-label="채우기 최대 쪽 수" />쪽</span>
           <UInput v-else v-model="collect.untilDate" size="md" type="date" aria-label="이 날짜까지 수집" />
         </div>
         <p v-show="wide || settingsOpen || collect.running" class="mt-2 text-xs" :class="collect.error ? 'text-error' : 'text-muted'" aria-live="polite">{{ collect.status }}</p>

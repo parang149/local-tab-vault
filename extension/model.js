@@ -13,12 +13,28 @@ export function newItem(s, now, id = crypto.randomUUID()) {
   return { id, url: s.url, title: s.title, status: 'unread', note: '', tags: [], createdAt: now, updatedAt: now, lastViewedAt: null, completedAt: null, deletedAt: null, warning: restricted(s.url), sources: [s] };
 }
 export const isSupjav = i => i.tags.includes('supjav') || i.url.startsWith('https://supjav.com/');
+// 최신순 = 포스트 날짜순. 같은 날짜: 둘 다 날짜별 번호(seq, 그날 먼저 올라온 글이 1)면 큰 것부터, 둘 다 목록 수집 항목이면 저장 시각(예전 수집의 화면 순서), 아니면 글 번호 큰 것부터.
+// 포스트 날짜 없는 항목은 맨 뒤에 저장 시각 최신순. WEBUI TapsPane에도 같은 규칙.
+export function newestCompare(a, b) {
+  const da = a.supjav?.date || '', db = b.supjav?.date || '';
+  if (da !== db) return !da ? 1 : !db ? -1 : db.localeCompare(da);
+  if (da) {
+    const ra = a.supjav?.seq, rb = b.supjav?.seq;
+    if (ra != null && rb != null) { if (ra !== rb) return rb - ra; }
+    else if (!a.sources?.length && !b.sources?.length && a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
+    // 예전 목록 수집 항목(열린 탭 기록 없음)은 저장 시각에 화면 순서가 새겨져 있음
+    if (!a.sources?.length && !b.sources?.length && a.createdAt !== b.createdAt) return b.createdAt - a.createdAt;
+    const ia = Number(a.supjav?.id) || 0, ib = Number(b.supjav?.id) || 0;
+    if (ia !== ib) return ib - ia;
+  }
+  return b.createdAt - a.createdAt || b.id.localeCompare(a.id);
+}
 export function queryItems(items, options = {}) {
   const q = String(options.search || '').toLocaleLowerCase();
   const counts = { total: 0, unread: 0, reviewing: 0, done: 0, trash: 0 };
   for (const i of items) { if (i.recordOnly && options.source !== 'record') continue; if (i.deletedAt !== null) counts.trash++; else { counts.total++; counts[i.status]++; } }
   const filtered = items.filter(i => (options.trash ? i.deletedAt !== null : i.deletedAt === null) && (options.source !== 'supjav' || isSupjav(i)) && (options.source !== 'nocode' || !i.codeKey) && (options.source === 'record' || !i.recordOnly) && (!options.status || (options.status==='active' ? i.status!=='done' : i.status === options.status)) && (!q || `${i.title}\n${i.url}\n${i.note}\n${i.tags.join(' ')}\n${i.code || ''}`.toLocaleLowerCase().includes(q)));
-  const compare = options.sort === 'domain' ? (a,b) => domain(a.url).localeCompare(domain(b.url), 'ko') : options.sort === 'title' ? (a,b) => a.title.localeCompare(b.title, 'ko') : options.sort === 'recent' ? (a,b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0) : options.sort === 'newest' ? (a,b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id) : (a,b) => a.createdAt - b.createdAt;
+  const compare = options.sort === 'domain' ? (a,b) => domain(a.url).localeCompare(domain(b.url), 'ko') : options.sort === 'title' ? (a,b) => a.title.localeCompare(b.title, 'ko') : options.sort === 'recent' ? (a,b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0) : options.sort === 'newest' ? newestCompare : (a,b) => a.createdAt - b.createdAt;
   filtered.sort((a,b) => compare(a,b) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const page = Math.max(1, Math.min(pages, Number(options.page) || 1));

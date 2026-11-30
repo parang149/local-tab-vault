@@ -144,13 +144,15 @@ export class Collector {
   // mode 'new': 새 게시물이 하나도 없는 쪽에서 멈춤(최대 maxPages쪽).
   // mode 'date': untilDate(YYYY-MM-DD)보다 오래된 글이 나온 쪽에서 멈추고, 그 날짜 이후 글만 저장.
   // known: 서버 기준 보관함에 이미 있는 글 ID. 주면 새 글 판단을 이 목록으로 한다(다른 PC가 수집한 글 포함).
-  async collect({ loader, startPage = 1, mode = 'new', untilDate = null, maxPages = 5, onProgress = () => {}, known = null } = {}) {
+  async collect({ loader, startPage = 1, mode = 'new', untilDate = null, maxPages = 5, onProgress = () => {}, known = null, missing = null } = {}) {
     if (this.running) throw new Error('이미 수집 중입니다.');
     const dateMode = mode === 'date';
     if (dateMode && !/^\d{4}-\d{2}-\d{2}$/.test(untilDate || '')) throw new Error('수집할 날짜를 정해 주세요.');
     this.running = true; this.stopRequested = false;
     try {
-      const limit = dateMode ? MAX_DATE_PAGES : Math.max(1, Math.min(MAX_PAGES, Number(maxPages) || 1));
+      // mode 'fill': 보관함에서 썸네일·날짜가 빈 항목(missing: 글 ID)을 목록에서 채운다. 빈 항목이 0개가 되거나 maxPages쪽에서 멈춤.
+      const fillMode = mode === 'fill';
+      const limit = dateMode ? MAX_DATE_PAGES : fillMode ? Math.max(1, Math.min(MAX_DATE_PAGES, Number(maxPages) || 150)) : Math.max(1, Math.min(MAX_PAGES, Number(maxPages) || 1));
       const existing = new Map((await this.db.all()).map(p => [p.id, p]));
       let added = 0, updated = 0, read = 0, reason = 'limit', detail = null, lastPage = null;
       const seenInRun = new Map();
@@ -161,9 +163,9 @@ export class Collector {
           await this.delay();
           if (this.stopRequested) { reason = 'stopped'; break; }
         }
-        onProgress({ page, step: i + 1, limit, added, stage: 'request' });
+        onProgress({ page, step: i + 1, limit, added, stage: 'request', missing: missing?.size });
         let res;
-        try { res = await loader.load(pageUrl(page), { onStage: (stage, status) => onProgress({ page, step: i + 1, limit, added, stage, status }) }); }
+        try { res = await loader.load(pageUrl(page), { onStage: (stage, status) => onProgress({ page, step: i + 1, limit, added, stage, status, missing: missing?.size }) }); }
         catch (error) {
           reason = { TimeoutError: 'timeout', TabClosed: 'tab-closed', TabMoved: 'tab-moved' }[error?.name] || 'network';
           detail = { page, error: error?.name || 'Error', message: String(error?.message || '').slice(0, 200) };
@@ -185,6 +187,7 @@ export class Collector {
           const isNew = known ? !known.has(p.id) : !old;
           if (known) known.add(p.id);
           if (isNew) fresh++;
+          if (missing && (p.thumb || p.date)) missing.delete(String(p.id));
           if (!old) { const item = { ...p, firstSeenAt: now, lastSeenAt: now }; existing.set(p.id, item); changes.push(item); continue; }
           const next = { ...old, url: p.url, title: p.title, thumb: p.thumb || old.thumb, date: p.date || old.date, lastSeenAt: now };
           if (next.title !== old.title || next.thumb !== old.thumb || next.date !== old.date) updated++;
@@ -194,11 +197,60 @@ export class Collector {
         for (const item of changes) seenInRun.set(item.id, item);
         if (changes.length) await this.db.put(changes);
         if (dateMode && older) { reason = 'date-reached'; break; }
-        if (!dateMode && !fresh) { reason = 'caught-up'; break; }
+        if (fillMode && missing && !missing.size) { reason = 'filled'; break; }
+        if (!dateMode && !fillMode && !fresh) { reason = 'caught-up'; break; }
       }
       const result = { added, updated, pages: read, lastPage, reason, detail, mode, untilDate: dateMode ? untilDate : null, total: existing.size, at: this.now() };
       await this.db.put([], { id: 'last-run', ...result });
-      return { ...result, posts: [...seenInRun.values()] };
+      // 날짜별 번호 정보: 읽은 순서에서 연속된 같은 날짜 덩어리, 덩어리 안 아래부터 위치(pos), 위·아래 경계를 봤는지
+      const list = [...seenInRun.values()];
+      for (let s = 0, block = 0; s < list.length; block++) {
+        let e = s; while (e + 1 < list.length && list[e + 1].date === list[s].date) e++;
+        const top = s > 0 || startPage === 1, bottom = e < list.length - 1 || reason === 'end' || reason === 'date-reached';
+        if (list[s].date) for (let k = s; k <= e; k++) list[k] = { ...list[k], day: { block, pos: e - k, top, bottom } };
+        s = e + 1;
+      }
+      return { ...result, posts: list };
     } finally { this.running = false; this.stopRequested = false; }
   }
+}
+
+// 글 페이지(열린 탭)에서 썸네일·날짜 후보를 읽는 스크립트. 새로 받지 않고 이미 뜬 페이지만 읽는다.
+export const POST_META_SCRIPT = `(() => {
+  const q = s => document.querySelector(s);
+  const pick = img => img && (img.getAttribute('data-original') || img.getAttribute('src')) || '';
+  const body = [...document.querySelectorAll('article img, .post-content img, .content img')].map(pick).find(u => /img\.supjav\.com/.test(u)) || '';
+  return { og: q('meta[property="og:image"]')?.content || q('link[rel="image_src"]')?.href || '', img: body,
+    published: q('meta[property="article:published_time"]')?.content || '', meta: (q('.post-meta, .meta, time, .date')?.textContent || '').slice(0, 300) };
+})()`;
+
+export function parsePostMeta(raw) {
+  const thumb = thumbUrl(raw?.og || '') || thumbUrl(raw?.img || '');
+  const m = /(\d{4})[/-](\d{2})[/-](\d{2})/.exec(`${raw?.published || ''} ${raw?.meta || ''}`);
+  return { thumb, date: m ? `${m[1]}-${m[2]}-${m[3]}` : null };
+}
+
+// 보관함 항목의 supjav 칸에서 비어 있는 썸네일·날짜만 채운다. 바뀌면 true.
+export function fillSupjav(item, p) {
+  const id = p.id || postId(item.url);
+  if (!id) return false;
+  const old = item.supjav || {};
+  const next = { ...old, id: old.id || id, thumb: old.thumb || p.thumb || null, date: old.date || p.date || null };
+  const tags = item.tags.includes('supjav') ? item.tags : [...item.tags, 'supjav'];
+  if (next.id === old.id && next.thumb === (old.thumb ?? null) && next.date === (old.date ?? null) && tags === item.tags) return false;
+  item.supjav = next; item.tags = tags;
+  return true;
+}
+
+// 목록 수집: 사이트 값(제목·썸네일·날짜·날짜별 번호 seq)이 다르면 갱신. 상태·메모·태그·직접 입력 품번 등은 그대로. 바뀌면 true.
+export function applyListPost(item, p) {
+  const before = JSON.stringify([item.title, item.supjav, item.tags]);
+  const old = item.supjav || {};
+  const next = { ...old, id: old.id || String(p.id || postId(item.url)), thumb: p.thumb || old.thumb || null, date: p.date || old.date || null };
+  delete next.rank;
+  if (p.seq != null) next.seq = p.seq;
+  item.supjav = next;
+  if (p.title && p.title !== item.title) item.title = p.title.slice(0, 1000);
+  if (!item.tags.includes('supjav')) item.tags = [...item.tags, 'supjav'];
+  return before !== JSON.stringify([item.title, item.supjav, item.tags]);
 }
