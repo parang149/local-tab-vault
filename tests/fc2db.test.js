@@ -54,3 +54,17 @@ test('fc2 runner: fc2db first, then FC2, then hold', async () => {
   assert.equal(saved.b.source, 'fc2');
   assert.equal(saved.c.hold, true);
 });
+
+test('fc2db without tags: fill empty fields from FC2, keep fc2db values', async () => {
+  const NOTAG = OK.replace(/<div><a href="https:\/\/fc2db\.net\/work-tags[\s\S]*?<\/div>/, '');
+  const pages = { [workUrl('5')]: [NOTAG], [fc2Url('5')]: [FC2] };
+  let cur = null; const listeners = new Set();
+  const api = { tabs: { onUpdated: { addListener: f => listeners.add(f), removeListener: f => listeners.delete(f) }, onRemoved: { addListener() {}, removeListener() {} },
+    update: async (id, { url }) => { cur = url; setTimeout(() => [...listeners].forEach(f => f(id, { status: 'complete' }, { url })), 0); },
+    executeScript: async () => [pages[cur][0]] } };
+  const r = await new Fc2Runner(api, { parse: h => doc(h), poll: 1 }).fetchOne(1, '5');
+  assert.equal(r.status, 'ok');
+  assert.deepEqual(r.data.tags, ['ハメ撮り', '素人']);
+  assert.equal(r.data.seller.name, 'KING POWER D');
+  assert.equal(r.data.filledFrom, 'fc2');
+});
