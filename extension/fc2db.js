@@ -16,8 +16,20 @@ export function parseFc2db(doc) {
   for (const s of doc.querySelectorAll('script[type="application/ld+json"]')) {
     try { const v = JSON.parse(s.textContent); if (v && v['@type'] === 'VideoObject') { video = v; break; } } catch { /* 다른 스크립트 */ }
   }
-  const table = {};
-  for (const dt of doc.querySelectorAll('dt')) table[dt.textContent.trim()] = (dt.nextElementSibling?.textContent || '').trim().replace(/\s+/g, ' ');
+  const table = {}; let makerDd = null;
+  for (const dt of doc.querySelectorAll('dt')) {
+    const k = dt.textContent.trim();
+    table[k] = (dt.nextElementSibling?.textContent || '').trim().replace(/\s+/g, ' ');
+    if (k === '販売元品番') makerDd = dt.nextElementSibling;
+  }
+  // 販売元品番: 품번과 판매처만(제휴 링크 주소는 저장 안 함)
+  const makerCodes = [];
+  for (const a of makerDd ? makerDd.querySelectorAll('a') : []) {
+    const code = a.textContent.trim(); if (!code) continue;
+    const site = (/\(([^)]+)\)/.exec(a.nextElementSibling?.textContent || '') || [])[1]?.trim() || null;
+    if (!makerCodes.some(m => m.code === code && m.site === site)) makerCodes.push({ code, site });
+  }
+  const tags = [...new Set([...doc.querySelectorAll('a[href*="/work-tags/"]')].map(a => a.textContent.trim()).filter(Boolean))];
   if (!video && !table['商品ID']) return { status: 'unknown' };
   const actors = (video?.actor ? [].concat(video.actor) : []).filter(a => a?.name).map(a => ({ name: String(a.name), id: idOf(a.url) }));
   const pub = video?.publisher;
@@ -27,7 +39,7 @@ export function parseFc2db(doc) {
     duration: video?.duration || table['収録時間'] || null,
     mosaic: table['モザイク'] || null,
     seller: pub?.name ? { name: String(pub.name), id: idOf(pub.url) } : (table['作品販売者'] ? { name: table['作品販売者'], id: null } : null),
-    actors,
+    actors, makerCodes, tags, v: 2,
     thumb: typeof video?.thumbnailUrl === 'string' && /^https:\/\/img\.fc2db\.net\//.test(video.thumbnailUrl) ? video.thumbnailUrl : null,
   };
   return { status: 'ok', data };

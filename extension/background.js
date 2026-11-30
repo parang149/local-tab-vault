@@ -65,15 +65,16 @@ async function startHere({ windowId, mode, untilDate, maxPages }) {
   } catch (error) { unlock('collect'); throw error; }
 }
 // FC2DB 정보 수집: fc2db 탭에서 시작, 그 탭이 work/{품번}/ 을 차례로 연다(fc2db-plan.md)
-async function startFc2({ windowId, max }) {
+async function startFc2({ windowId, max, recheck = false }) {
   if (fc2.running) throw new Error('이미 FC2 정보를 수집 중입니다.');
   lock('collect');
   try {
     const [tab] = await browser.tabs.query(Number.isInteger(windowId) ? { active: true, windowId } : { active: true, lastFocusedWindow: true });
     if (!tab || tab.incognito || !isFc2dbUrl(tab.url)) throw new Error('fc2db.net 페이지를 연 탭에서 FC2 정보 수집을 누르세요.');
     const { items } = await service.db.snapshot();
-    const all = items.filter(i => i.deletedAt === null && FC2_KEY.test(i.codeKey || '') && !i.fc2).sort((a, b) => b.createdAt - a.createdAt);
-    if (!all.length) throw new Error('FC2 정보가 없는 FC2 품번 항목이 없습니다.');
+    // recheck: 이미 가져왔지만 판매원 품번·태그를 읽기 전(v<2) 항목을 다시. 정보 없음(missing)은 제외
+    const all = items.filter(i => i.deletedAt === null && FC2_KEY.test(i.codeKey || '') && (recheck ? i.fc2 && !i.fc2.missing && (i.fc2.v || 1) < 2 : !i.fc2)).sort((a, b) => b.createdAt - a.createdAt);
+    if (!all.length) throw new Error(recheck ? '다시 수집할 항목이 없습니다(모두 판매원 품번·태그까지 확인됨).' : 'FC2 정보가 없는 FC2 품번 항목이 없습니다.');
     const targets = all.slice(0, Math.max(1, Math.min(5000, Number(max) || 200))).map(i => ({ id: i.id, code: i.codeKey }));
     fc2.run({ tabId: tab.id, targets,
       save: (id, data) => service.ready.then(() => service.run(() => service.setFc2({ id, fc2: data }))),

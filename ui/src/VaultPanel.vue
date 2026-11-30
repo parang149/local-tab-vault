@@ -106,14 +106,14 @@ function nyaaRows(n: any): string[][] {
 function fc2Rows(f: any): string[][] {
   if (!f) return []
   if (f.missing) return [['FC2DB', '정보 없음']]
-  return [['판매일', f.date || ''], ['수록 시간', f.duration || ''], ['모자이크', f.mosaic || ''], ['판매자', f.seller?.name || ''], ['출연자', (f.actors || []).map((a: any) => a.name).join(', ')]]
+  return [['판매일', f.date || ''], ['수록 시간', f.duration || ''], ['모자이크', f.mosaic || ''], ['판매자', f.seller?.name || ''], ['출연자', (f.actors || []).map((a: any) => a.name).join(', ')], ['판매원 품번', (f.makerCodes || []).reduce((m: any[], x: any) => { const o = m.find(y => y.code === x.code); if (o) { if (x.site) o.sites.push(x.site) } else m.push({ code: x.code, sites: x.site ? [x.site] : [] }); return m }, []).map((x: any) => x.sites.length ? `${x.code} (${x.sites.join('/')})` : x.code).join(', ')], ['FC2DB 태그', (f.tags || []).join(', ')]]
 }
 // FC2 품번이면 fc2db·FC2 작품 페이지 주소
 const fc2Links = (key?: string | null): string[][] => /^\d{6,10}$/.test(key || '') ? [['FC2DB 주소', `https://fc2db.net/work/${key}/`], ['FC2 주소', `https://adult.contents.fc2.com/article/${key}/`]] : []
 const LINK_ROWS = ['nyaa 주소', 'FC2DB 주소', 'FC2 주소']
 // 출연자·판매자 이름을 누르면 전체 탭·출처 전체에서 그 이름으로 검색
-const NAME_ROWS = ['출연자', '판매자']
-function searchFor(name: string) { info.open = false; if (wide) section.value = 'library'; view.value = 'all'; source.value = 'all'; search.value = name }
+const NAME_ROWS = ['출연자', '판매자', '판매원 품번', 'FC2DB 태그']
+function searchFor(name: string) { info.open = false; if (wide) section.value = 'library'; view.value = 'all'; source.value = 'all'; search.value = name.replace(/\s*\(.*\)$/, '') }
 const thumbOf = (i: any) => i?.supjav?.thumb || i?.fc2?.thumb || ''
 const detailRows = computed(() => {
   const i = info.item
@@ -287,9 +287,9 @@ const fc2Open = ref(localStorage.getItem('fc2-settings-open') === '1')
 watch(fc2Open, v => localStorage.setItem('fc2-settings-open', v ? '1' : '0'))
 const fc2s = reactive({ running: false, max: Number(localStorage.getItem('fc2-max')) || 200, status: 'fc2db.net 페이지를 연 탭에서 수집을 누르세요. 사람 인증이 뜨면 그 탭에서 직접 통과하면 이어서 진행합니다.', error: false })
 watch(() => fc2s.max, v => localStorage.setItem('fc2-max', String(v)))
-async function startFc2() {
+async function startFc2(recheck = false) {
   try {
-    const r = await rpc<{ count: number; left: number }>('fc2Start', { windowId: windowId.value, max: fc2s.max })
+    const r = await rpc<{ count: number; left: number }>('fc2Start', { windowId: windowId.value, max: fc2s.max, recheck })
     Object.assign(fc2s, { running: true, status: `${r.count}개 수집 시작 (남은 대상 ${r.left}개)`, error: false })
   } catch (e) { Object.assign(fc2s, { status: e instanceof Error ? e.message : String(e), error: true }) }
 }
@@ -423,7 +423,8 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
         <div class="flex items-center gap-1.5">
           <strong class="mr-auto">FC2 정보 수집</strong>
           <UButton v-if="fc2s.running" size="md" color="error" icon="i-lucide-circle-stop" title="지금 작품을 마치고 멈춤" @click="stopFc2">중지</UButton>
-          <UButton v-else size="md" icon="i-lucide-download" :disabled="!!vaultBusy" :title="vaultBusy ? '다른 작업 중에는 쓸 수 없습니다' : '지금 보고 있는 fc2db 탭에서 FC2 품번 정보 수집 시작'" @click="startFc2">수집</UButton>
+          <UButton v-else size="md" icon="i-lucide-download" :disabled="!!vaultBusy" :title="vaultBusy ? '다른 작업 중에는 쓸 수 없습니다' : '지금 보고 있는 fc2db 탭에서 FC2 품번 정보 수집 시작'" @click="startFc2()">수집</UButton>
+          <UButton v-if="!fc2s.running" size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" :disabled="!!vaultBusy" title="이미 가져온 항목을 다시 열어 판매원 품번·태그를 채움" @click="startFc2(true)">재수집</UButton>
           <UButton v-if="!wide" size="md" color="neutral" variant="ghost" :icon="fc2Open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" :aria-label="fc2Open ? '설정 접기' : '설정 펴기'" :aria-expanded="fc2Open" @click="fc2Open = !fc2Open" />
         </div>
         <div v-show="wide || fc2Open" class="mt-2 flex flex-wrap items-center gap-2">
