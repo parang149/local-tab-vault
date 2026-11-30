@@ -105,8 +105,9 @@ function nyaaRows(n: any): string[][] {
 // FC2DB 정보(판매일·수록 시간·모자이크·판매자·출연자)
 function fc2Rows(f: any): string[][] {
   if (!f) return []
+  if (f.hold) return [['FC2DB', '보류 (fc2db·FC2 모두 없음, ⋮ 메뉴 FC2 재수집으로만 다시 확인)']]
   if (f.missing) return [['FC2DB', '정보 없음']]
-  return [['판매일', f.date || ''], ['수록 시간', f.duration || ''], ['모자이크', f.mosaic || ''], ['판매자', f.seller?.name || ''], ['출연자', (f.actors || []).map((a: any) => a.name).join(', ')], ['판매원 품번', (f.makerCodes || []).reduce((m: any[], x: any) => { const o = m.find(y => y.code === x.code); if (o) { if (x.site) o.sites.push(x.site) } else m.push({ code: x.code, sites: x.site ? [x.site] : [] }); return m }, []).map((x: any) => x.sites.length ? `${x.code} (${x.sites.join('/')})` : x.code).join(', ')], ['FC2DB 태그', (f.tags || []).join(', ')]]
+  return [['정보 출처', f.source === 'fc2' ? 'FC2' : 'FC2DB'], ['판매일', f.date || ''], ['수록 시간', f.duration || ''], ['모자이크', f.mosaic || ''], ['판매자', f.seller?.name || ''], ['출연자', (f.actors || []).map((a: any) => a.name).join(', ')], ['판매원 품번', (f.makerCodes || []).reduce((m: any[], x: any) => { const o = m.find(y => y.code === x.code); if (o) { if (x.site) o.sites.push(x.site) } else m.push({ code: x.code, sites: x.site ? [x.site] : [] }); return m }, []).map((x: any) => x.sites.length ? `${x.code} (${x.sites.join('/')})` : x.code).join(', ')], ['FC2DB 태그', (f.tags || []).join(', ')]]
 }
 // FC2 품번이면 fc2db·FC2 작품 페이지 주소
 const fc2Links = (key?: string | null): string[][] => /^\d{6,10}$/.test(key || '') ? [['FC2DB 주소', `https://fc2db.net/work/${key}/`], ['FC2 주소', `https://adult.contents.fc2.com/article/${key}/`]] : []
@@ -125,7 +126,8 @@ const detailRows = computed(() => {
 const gridView = ref(wide && localStorage.getItem('manager-layout') === 'grid')
 watch(gridView, v => localStorage.setItem('manager-layout', v ? 'grid' : 'list'))
 function menu(item: Row) {
-  const info = [{ label: '상세 보기', icon: 'i-lucide-info', onSelect: () => showDetail(item) }]
+  const info: any[] = [{ label: '상세 보기', icon: 'i-lucide-info', onSelect: () => showDetail(item) }]
+  if (/^\d{6,10}$/.test((item as any).codeKey || '')) info.push({ label: 'FC2 재수집', icon: 'i-lucide-refresh-cw', onSelect: () => fc2One(item) })
   if (item.deletedAt !== null) return [info, [{ label: '휴지통에서 복원', icon: 'i-lucide-rotate-ccw', onSelect: () => itemAction('restore', item) }]]
   return [info,
     [{ label: '하나 열기', icon: 'i-lucide-external-link', disabled: item.warning, onSelect: () => itemAction('open', item) },
@@ -287,9 +289,11 @@ const fc2Open = ref(localStorage.getItem('fc2-settings-open') === '1')
 watch(fc2Open, v => localStorage.setItem('fc2-settings-open', v ? '1' : '0'))
 const fc2s = reactive({ running: false, max: Number(localStorage.getItem('fc2-max')) || 200, status: 'fc2db.net 페이지를 연 탭에서 수집을 누르세요. 사람 인증이 뜨면 그 탭에서 직접 통과하면 이어서 진행합니다.', error: false })
 watch(() => fc2s.max, v => localStorage.setItem('fc2-max', String(v)))
-async function startFc2(recheck = false) {
+// 항목 하나 FC2 재수집(새 탭에서 fc2db → FC2 → 보류, 끝나면 탭 닫힘)
+function fc2One(item: Row) { void rpc<{ code: string }>('fc2One', { id: item.id }).then(r => say(`${r.code} FC2 정보를 새 탭에서 가져오는 중… 인증 화면이 뜨면 직접 통과해 주세요.`), e => say(e.message, true)) }
+async function startFc2() {
   try {
-    const r = await rpc<{ count: number; left: number }>('fc2Start', { windowId: windowId.value, max: fc2s.max, recheck })
+    const r = await rpc<{ count: number; left: number }>('fc2Start', { windowId: windowId.value, max: fc2s.max })
     Object.assign(fc2s, { running: true, status: `${r.count}개 수집 시작 (남은 대상 ${r.left}개)`, error: false })
   } catch (e) { Object.assign(fc2s, { status: e instanceof Error ? e.message : String(e), error: true }) }
 }
@@ -349,9 +353,10 @@ function onMessage(m: any) {
   if (m?.type === 'vault-sync-status') sync.value = m
   if (m?.type === 'fc-status') { const { type: _t, ...rest } = m; fc.value = rest }
   if (m?.type === 'vault-busy') vaultBusy.value = m.busy
-  if (m?.type === 'fc2-progress') Object.assign(fc2s, { running: true, status: `${m.done + 1}/${m.total} · ${m.code} 읽는 중… · 저장 ${m.ok} · 정보 없음 ${m.missing}`, error: false })
+  if (m?.type === 'fc2-progress') Object.assign(fc2s, { running: true, status: `${m.done + 1}/${m.total} · ${m.code} 읽는 중… · fc2db ${m.ok} · FC2 ${m.fc2} · 보류 ${m.hold}`, error: false })
   if (m?.type === 'fc2-challenge') Object.assign(fc2s, { status: 'fc2db 탭에 사람 인증 화면이 떴습니다. 그 탭에서 직접 통과하면 이어서 진행합니다(최대 3분).', error: false })
-  if (m?.type === 'fc2-done') Object.assign(fc2s, { running: false, status: m.error ? m.error : `FC2 정보: 저장 ${m.result.ok} · 정보 없음 ${m.result.missing} · 실패 ${m.result.failed} · 남은 대상 ${m.result.left} · ${FC2_REASON[m.result.reason] || m.result.reason}`, error: !!m.error || !['end', 'stopped'].includes(m.result?.reason) })
+  if (m?.type === 'fc2-one-done') { const t: Record<string, string> = { ok: 'fc2db에서 가져옴', fc2: 'FC2에서 가져옴', hold: 'fc2db·FC2 모두 없어 보류', challenge: '인증을 3분 안에 통과하지 않아 멈춤(탭은 열어 둠)', unknown: '페이지를 읽지 못함(탭은 열어 둠)', error: m.error || '실패' }; say(`${m.code} FC2 재수집: ${t[m.status] || m.status}`, !['ok', 'fc2', 'hold'].includes(m.status)); refreshSoon() }
+  if (m?.type === 'fc2-done') Object.assign(fc2s, { running: false, status: m.error ? m.error : `FC2 정보: fc2db ${m.result.ok} · FC2 ${m.result.fc2} · 보류 ${m.result.hold} · 실패 ${m.result.failed} · 남은 대상 ${m.result.left} · ${FC2_REASON[m.result.reason] || m.result.reason}`, error: !!m.error || !['end', 'stopped'].includes(m.result?.reason) })
   if (m?.type === 'supjav-progress') Object.assign(collect, { running: true, status: describeProgress(m), error: false })
   if (m?.type === 'supjav-challenge') Object.assign(collect, { status: '수집 탭에 Cloudflare 확인 화면이 떴습니다. 그 탭에서 직접 통과하면 이어서 수집합니다(최대 3분).', error: false })
   if (m?.type === 'supjav-done') Object.assign(collect, { running: false, status: m.error ? m.error : '수집 완료: ' + describeRun(m.result), error: !!m.error || !['caught-up', 'date-reached', 'limit', 'stopped', 'end', 'filled', 'records-done', 'single'].includes(m.result?.reason) })
@@ -423,8 +428,7 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
         <div class="flex items-center gap-1.5">
           <strong class="mr-auto">FC2 정보 수집</strong>
           <UButton v-if="fc2s.running" size="md" color="error" icon="i-lucide-circle-stop" title="지금 작품을 마치고 멈춤" @click="stopFc2">중지</UButton>
-          <UButton v-else size="md" icon="i-lucide-download" :disabled="!!vaultBusy" :title="vaultBusy ? '다른 작업 중에는 쓸 수 없습니다' : '지금 보고 있는 fc2db 탭에서 FC2 품번 정보 수집 시작'" @click="startFc2()">수집</UButton>
-          <UButton v-if="!fc2s.running" size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" :disabled="!!vaultBusy" title="이미 가져온 항목을 다시 열어 판매원 품번·태그를 채움" @click="startFc2(true)">재수집</UButton>
+          <UButton v-else size="md" icon="i-lucide-download" :disabled="!!vaultBusy" :title="vaultBusy ? '다른 작업 중에는 쓸 수 없습니다' : '지금 보고 있는 fc2db 탭에서 FC2 품번 정보 수집 시작'" @click="startFc2">수집</UButton>
           <UButton v-if="!wide" size="md" color="neutral" variant="ghost" :icon="fc2Open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" :aria-label="fc2Open ? '설정 접기' : '설정 펴기'" :aria-expanded="fc2Open" @click="fc2Open = !fc2Open" />
         </div>
         <div v-show="wide || fc2Open" class="mt-2 flex flex-wrap items-center gap-2">
@@ -453,7 +457,7 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
       <UTabs v-if="gotShown" v-model="got" :items="gotTabs" :content="false" size="sm" class="w-full" aria-label="받음 여부" />
       <div class="flex gap-1.5">
         <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모, 품번, 출연자, 판매자 검색" class="min-w-0 flex-1" :maxlength="500" />
-        <USelect v-model="source" size="md" :items="[{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }]" class="w-32" aria-label="출처" />
+        <USelect v-model="source" size="md" :items="[{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }, { label: 'FC2DB 보류', value: 'fc2hold' }]" class="w-32" aria-label="출처" />
         <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
         <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="task(reload)" />
       </div>

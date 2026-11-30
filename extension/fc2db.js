@@ -45,9 +45,35 @@ export function parseFc2db(doc) {
   return { status: 'ok', data };
 }
 
+// FC2 콘텐츠 마켓 작품 페이지(fc2db에 없을 때). 모자이크·출연자·판매원 품번은 없음. 판매자는 이름만.
+export const fc2Url = code => `https://adult.contents.fc2.com/article/${code}/`;
+export function parseFc2Page(doc) {
+  const title = String(doc.title || '');
+  if (CHALLENGE.test(title)) return { status: 'challenge' };
+  if (doc.querySelector('.items_notfound_wp, .items_notfound_header')) return { status: 'missing' };
+  const meta = p => doc.querySelector(`meta[property="${p}"]`)?.getAttribute('content') || '';
+  if (!/\/article\/\d+/.test(meta('og:url'))) return { status: 'challenge' }; // 연령 확인 등 작품 페이지가 아님 → 사용자 통과 대기
+  const text = doc.body?.textContent || '';
+  const d = /(?:Sale Day|販売日)\s*[:：]\s*(\d{4})\/(\d{2})\/(\d{2})/.exec(text);
+  const thumb = meta('og:image');
+  return { status: 'ok', data: {
+    source: 'fc2',
+    title: meta('og:title').replace(/^FC2-PPV-\d+\s*/, '').trim() || null,
+    date: d ? `${d[1]}-${d[2]}-${d[3]}` : null,
+    duration: (doc.querySelector('.items_article_info')?.textContent || '').trim() || null,
+    mosaic: null,
+    seller: (n => n ? { name: n, id: null } : null)((doc.querySelector('[data-article-seller-name]')?.textContent || '').trim()),
+    actors: [], makerCodes: [],
+    tags: [...new Set([...doc.querySelectorAll('[data-tag]')].map(a => a.getAttribute('data-tag').trim()).filter(Boolean))],
+    v: 2,
+    thumb: /^https:\/\/[\w.-]+\.contents\.fc2\.com\//.test(thumb) ? thumb : null,
+  } };
+}
+
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 // 탭 하나로 차례 수집. targets: [{ id, code }]. save(id, fc2) 는 보관함 저장.
+// 순서: fc2db → 없으면 FC2 → 둘 다 없으면 보류(hold, 일괄 수집에서 제외·항목 재수집만)
 export class Fc2Runner {
   constructor(api, { parse = html => new DOMParser().parseFromString(html, 'text/html'), delay = () => wait(2000 + Math.random() * 2000), solveTimeout = 180000, poll = 2000 } = {}) {
     this.api = api; this.parse = parse; this.delay = delay; this.solveTimeout = solveTimeout; this.poll = poll;
@@ -64,36 +90,49 @@ export class Fc2Runner {
       this.api.tabs.update(tabId, { url }).catch(e => done(reject, e));
     });
   }
-  async read(tabId) {
+  async read(tabId, parser) {
     const [page] = await this.api.tabs.executeScript(tabId, { code: 'document.documentElement.outerHTML' });
-    return parseFc2db(this.parse(page || ''));
+    return parser(this.parse(page || ''));
+  }
+  // 한 페이지 열고 읽기(인증 화면이면 통과까지 대기). 결과 status: ok | missing | challenge(시간 초과) | unknown
+  async page(tabId, url, parser, onChallenge) {
+    await this.load(tabId, url);
+    let r = await this.read(tabId, parser).catch(() => ({ status: 'unknown' }));
+    if (r.status !== 'challenge') return r;
+    onChallenge();
+    const until = Date.now() + this.solveTimeout;
+    while (r.status === 'challenge' && Date.now() < until && !this.stopRequested) { await wait(this.poll); r = await this.read(tabId, parser).catch(() => ({ status: 'challenge' })); }
+    return r;
+  }
+  // 작품 하나: fc2db → FC2 → 보류. 반환 { status: 'ok'|'fc2'|'hold'|'challenge'|'unknown', data }
+  async fetchOne(tabId, code, onChallenge = () => {}) {
+    const a = await this.page(tabId, workUrl(code), parseFc2db, onChallenge);
+    if (a.status === 'ok') return { status: 'ok', data: a.data };
+    if (a.status !== 'missing') return { status: a.status };
+    const b = await this.page(tabId, fc2Url(code), parseFc2Page, onChallenge);
+    if (b.status === 'ok') return { status: 'fc2', data: b.data };
+    if (b.status === 'missing') return { status: 'hold', data: { hold: true } };
+    return { status: b.status };
   }
   async run({ tabId, targets, save, onProgress = () => {}, onChallenge = () => {} }) {
     if (this.running) throw new Error('이미 FC2 정보를 수집 중입니다.');
     this.running = true; this.stopRequested = false;
-    let ok = 0, missing = 0, failed = 0, reason = 'end', i = 0;
+    let ok = 0, fc2 = 0, hold = 0, failed = 0, reason = 'end', i = 0;
     try {
       for (; i < targets.length; i++) {
         if (this.stopRequested) { reason = 'stopped'; break; }
         if (i > 0) await this.delay();
         if (this.stopRequested) { reason = 'stopped'; break; }
         const t = targets[i];
-        onProgress({ done: i, total: targets.length, code: t.code, ok, missing });
-        try { await this.load(tabId, workUrl(t.code)); }
+        onProgress({ done: i, total: targets.length, code: t.code, ok, fc2, hold });
+        let r;
+        try { r = await this.fetchOne(tabId, t.code, onChallenge); }
         catch (e) { if (e?.name === 'TabClosed') { reason = 'tab-closed'; break; } failed++; continue; }
-        let r = await this.read(tabId).catch(() => ({ status: 'unknown' }));
-        if (r.status === 'challenge') {
-          onChallenge();
-          const until = Date.now() + this.solveTimeout;
-          while (r.status === 'challenge' && Date.now() < until && !this.stopRequested) { await wait(this.poll); r = await this.read(tabId).catch(() => ({ status: 'challenge' })); }
-          if (r.status === 'challenge') { reason = this.stopRequested ? 'stopped' : 'challenge'; break; }
-        }
-        const at = Date.now();
-        if (r.status === 'ok') { await save(t.id, { ...r.data, checkedAt: at }); ok++; }
-        else if (r.status === 'missing') { await save(t.id, { missing: true, checkedAt: at }); missing++; }
-        else failed++;
+        if (r.status === 'challenge') { reason = this.stopRequested ? 'stopped' : 'challenge'; break; }
+        if (r.data) await save(t.id, { ...r.data, checkedAt: Date.now() });
+        if (r.status === 'ok') ok++; else if (r.status === 'fc2') fc2++; else if (r.status === 'hold') hold++; else failed++;
       }
-      return { ok, missing, failed, processed: Math.min(i, targets.length), total: targets.length, reason, at: Date.now() };
+      return { ok, fc2, hold, failed, processed: Math.min(i, targets.length), total: targets.length, reason, at: Date.now() };
     } finally { this.running = false; this.stopRequested = false; }
   }
 }

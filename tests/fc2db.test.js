@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { parseFc2db, Fc2Runner, workUrl } from '../extension/fc2db.js';
+import { parseFc2db, parseFc2Page, Fc2Runner, workUrl, fc2Url } from '../extension/fc2db.js';
 
 const doc = html => new JSDOM(html).window.document;
 // 실제 페이지(2026-11-30 사용자 저장)에서 필요한 부분만 줄인 것
@@ -23,21 +23,34 @@ test('fc2db page: JSON-LD + info table, missing page, challenge page', () => {
   assert.equal(parseFc2db(doc('<html><head><title>x</title></head><body></body></html>')).status, 'unknown');
 });
 
-test('fc2 runner: visits work pages in order, saves ok/missing, waits through challenge', async () => {
-  const pages = { '1': [CHALLENGE, OK], '2': [MISSING] };
+const FC2 = `<html><head><title>FC2-PPV-4975150 x | FC2 Content Market</title><meta property="og:title" content="FC2-PPV-4975150 これは出会って"><meta property="og:url" content="https://adult.contents.fc2.com/article/4975150/"><meta property="og:image" content="https://storage202000.contents.fc2.com/file/389/1.jpg"></head><body>
+<p class="items_article_info">44:42</p><li class="items_article_writer">by <a href="https://adult.contents.fc2.com/users/bokking/" data-article-seller-name="">ぼっきんがむ宮殿</a></li>
+<a class="tag" data-tag="ハメ撮り">ハメ撮り</a><a class="tag" data-tag="素人">素人</a><div><p>Sale Day : 2026/09/10</p></div></body></html>`;
+const FC2_MISSING = `<html><head><title>We couldn't find any products that match your search | FC2 Content Market</title></head><body><div class="items_notfound_wp"><h3>The product you were looking for was not found.</h3></div></body></html>`;
+
+test('fc2 page: info, seller name only, not found', () => {
+  assert.deepEqual(parseFc2Page(doc(FC2)), { status: 'ok', data: { source: 'fc2', title: 'これは出会って', date: '2026-09-10', duration: '44:42', mosaic: null,
+    seller: { name: 'ぼっきんがむ宮殿', id: null }, actors: [], makerCodes: [], tags: ['ハメ撮り', '素人'], v: 2, thumb: 'https://storage202000.contents.fc2.com/file/389/1.jpg' } });
+  assert.equal(parseFc2Page(doc(FC2_MISSING)).status, 'missing');
+  assert.equal(parseFc2Page(doc('<html><head><title>Age check</title></head><body></body></html>')).status, 'challenge');
+});
+
+test('fc2 runner: fc2db first, then FC2, then hold', async () => {
+  const pages = { [workUrl('1')]: [CHALLENGE, OK], [workUrl('2')]: [MISSING], [fc2Url('2')]: [FC2], [workUrl('3')]: [MISSING], [fc2Url('3')]: [FC2_MISSING] };
   let cur = null; const listeners = new Set(), visited = [];
   const api = { tabs: {
     onUpdated: { addListener: f => listeners.add(f), removeListener: f => listeners.delete(f) },
     onRemoved: { addListener() {}, removeListener() {} },
-    update: async (id, { url }) => { visited.push(url); cur = /work\/(\d+)/.exec(url)[1]; setTimeout(() => [...listeners].forEach(f => f(id, { status: 'complete' })), 0); },
+    update: async (id, { url }) => { visited.push(url); cur = url; setTimeout(() => [...listeners].forEach(f => f(id, { status: 'complete' })), 0); },
     executeScript: async () => [pages[cur].length > 1 ? pages[cur].shift() : pages[cur][0]],
   } };
   const saved = {}; let challenged = 0;
   const r = await new Fc2Runner(api, { parse: h => doc(h), delay: async () => {}, poll: 1 }).run({ tabId: 7,
-    targets: [{ id: 'a', code: '1' }, { id: 'b', code: '2' }], save: async (id, d) => { saved[id] = d; }, onChallenge: () => challenged++ });
-  assert.deepEqual(visited, [workUrl('1'), workUrl('2')]);
+    targets: [{ id: 'a', code: '1' }, { id: 'b', code: '2' }, { id: 'c', code: '3' }], save: async (id, d) => { saved[id] = d; }, onChallenge: () => challenged++ });
+  assert.deepEqual(visited, [workUrl('1'), workUrl('2'), fc2Url('2'), workUrl('3'), fc2Url('3')]);
   assert.equal(challenged, 1);
-  assert.deepEqual([r.ok, r.missing, r.failed, r.reason], [1, 1, 0, 'end']);
+  assert.deepEqual([r.ok, r.fc2, r.hold, r.failed, r.reason], [1, 1, 1, 0, 'end']);
   assert.equal(saved.a.seller.name, 'KING POWER D');
-  assert.equal(saved.b.missing, true);
+  assert.equal(saved.b.source, 'fc2');
+  assert.equal(saved.c.hold, true);
 });

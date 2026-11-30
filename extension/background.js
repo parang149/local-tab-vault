@@ -65,26 +65,40 @@ async function startHere({ windowId, mode, untilDate, maxPages }) {
   } catch (error) { unlock('collect'); throw error; }
 }
 // FC2DB 정보 수집: fc2db 탭에서 시작, 그 탭이 work/{품번}/ 을 차례로 연다(fc2db-plan.md)
-async function startFc2({ windowId, max, recheck = false }) {
+async function startFc2({ windowId, max }) {
   if (fc2.running) throw new Error('이미 FC2 정보를 수집 중입니다.');
   lock('collect');
   try {
     const [tab] = await browser.tabs.query(Number.isInteger(windowId) ? { active: true, windowId } : { active: true, lastFocusedWindow: true });
     if (!tab || tab.incognito || !isFc2dbUrl(tab.url)) throw new Error('fc2db.net 페이지를 연 탭에서 FC2 정보 수집을 누르세요.');
     const { items } = await service.db.snapshot();
-    // recheck: 이미 가져왔지만 판매원 품번·태그를 읽기 전(v<2) 항목을 다시. 정보 없음(missing)은 제외
-    const all = items.filter(i => i.deletedAt === null && FC2_KEY.test(i.codeKey || '') && (recheck ? i.fc2 && !i.fc2.missing && (i.fc2.v || 1) < 2 : !i.fc2)).sort((a, b) => b.createdAt - a.createdAt);
-    if (!all.length) throw new Error(recheck ? '다시 수집할 항목이 없습니다(모두 판매원 품번·태그까지 확인됨).' : 'FC2 정보가 없는 FC2 품번 항목이 없습니다.');
+    // 정보 없는 FC2 품번만(보류 항목은 제외 → 항목 ⋮ 메뉴 재수집으로만)
+    const all = items.filter(i => i.deletedAt === null && FC2_KEY.test(i.codeKey || '') && !i.fc2).sort((a, b) => b.createdAt - a.createdAt);
+    if (!all.length) throw new Error('FC2 정보가 없는 FC2 품번 항목이 없습니다.');
     const targets = all.slice(0, Math.max(1, Math.min(5000, Number(max) || 200))).map(i => ({ id: i.id, code: i.codeKey }));
     fc2.run({ tabId: tab.id, targets,
       save: (id, data) => service.ready.then(() => service.run(() => service.setFc2({ id, fc2: data }))),
       onProgress: p => notify({ type: 'fc2-progress', ...p, left: all.length - p.done }),
       onChallenge: () => { void browser.tabs.update(tab.id, { active: true }).catch(() => {}); void browser.windows.update(tab.windowId, { focused: true }).catch(() => {}); notify({ type: 'fc2-challenge' }); } })
-      .then(result => { sync.flush(); notify({ type: 'fc2-done', result: { ...result, left: all.length - result.ok - result.missing } }); notify({ type: 'local-tab-vault-live' }); },
+      .then(result => { sync.flush(); notify({ type: 'fc2-done', result: { ...result, left: all.length - result.ok - result.fc2 - result.hold } }); notify({ type: 'local-tab-vault-live' }); },
         error => notify({ type: 'fc2-done', error: error instanceof Error ? error.message : String(error) }))
       .finally(() => unlock('collect'));
     return { started: true, count: targets.length, left: all.length };
   } catch (error) { unlock('collect'); throw error; }
+}
+// 항목 하나 FC2 재수집: 새 탭(뒤)에서 fc2db → FC2 → 보류, 인증 화면이면 탭을 앞으로 띄우고 대기. 저장되면 탭 닫음
+async function fc2One({ id }) {
+  const { items } = await service.db.snapshot();
+  const item = items.find(i => i.id === id && i.deletedAt === null);
+  if (!item || !FC2_KEY.test(item.codeKey || '')) throw new Error('FC2 품번 항목이 아닙니다.');
+  const tab = await browser.tabs.create({ url: 'about:blank', active: false });
+  const runner = new Fc2Runner(browser);
+  const onChallenge = () => { void browser.tabs.update(tab.id, { active: true }).catch(() => {}); void browser.windows.update(tab.windowId, { focused: true }).catch(() => {}); notify({ type: 'fc2-challenge' }); };
+  runner.fetchOne(tab.id, item.codeKey, onChallenge).then(async r => {
+    if (r.data) { await service.ready.then(() => service.run(() => service.setFc2({ id, fc2: { ...r.data, checkedAt: Date.now() } }))); sync.flush(); notify({ type: 'local-tab-vault-live' }); void browser.tabs.remove(tab.id).catch(() => {}); }
+    notify({ type: 'fc2-one-done', code: item.codeKey, status: r.status });
+  }, error => notify({ type: 'fc2-one-done', code: item.codeKey, status: 'error', error: error instanceof Error ? error.message : String(error) }));
+  return { started: true, code: item.codeKey };
 }
 browser.runtime.onMessage.addListener((message,sender) => {
   if (sender.id !== browser.runtime.id || !pages.includes(sender.url)) return undefined;
@@ -93,6 +107,7 @@ browser.runtime.onMessage.addListener((message,sender) => {
   if (message?.action === 'supjavStart') return reply(startHere(message.args || {}));
   if (message?.action === 'supjavStop') return reply(Promise.resolve(collector.stop()));
   if (message?.action === 'fc2Start') return reply(startFc2(message.args || {}));
+  if (message?.action === 'fc2One') return reply(fc2One(message.args || {}));
   if (message?.action === 'fc2Stop') return reply(Promise.resolve(fc2.stop()));
   // 수집 목록 화면: 서버 보관함 기준(동기화 캐시)의 supjav 항목
   if (message?.action === 'busyState') return reply(Promise.resolve({ busy }));
