@@ -1,6 +1,6 @@
 import { VaultDB } from './db.js';
 import { VaultService } from './service.js';
-import { Collector, CollectorDB, currentTabLoader, listPage, postId } from './collector.js';
+import { Collector, CollectorDB, currentTabLoader, listPage, postId, POST_META_SCRIPT, parsePostMeta } from './collector.js';
 import { ServerSync } from './sync.js';
 import { FcNyaa } from './fcnyaa.js';
 const collector = new Collector(new CollectorDB());
@@ -29,15 +29,30 @@ async function startHere({ windowId, mode, untilDate, maxPages }) {
   try {
   const [tab] = await browser.tabs.query(Number.isInteger(windowId) ? { active: true, windowId } : { active: true, lastFocusedWindow: true });
   const startPage = tab && !tab.incognito ? listPage(tab.url) : null;
-  if (!startPage) throw new Error('supjav 일본어 목록(https://supjav.com/ja/category/uncensored-jav)을 연 탭에서 수집을 누르세요.');
+  // 글 페이지에서 누르면 그 글 하나만(이미 뜬 페이지에서 읽음, 추가 요청 없음). 날짜별 번호는 목록 수집 때.
+  if (!startPage && tab && !tab.incognito && postId(tab.url)) {
+    const [raw] = await browser.tabs.executeScript(tab.id, { code: POST_META_SCRIPT });
+    const meta = parsePostMeta(raw);
+    const title = String(raw?.title || tab.title || '').replace(/\s*[-|]\s*Supjav.*$/i, '').trim();
+    if (!title) throw new Error('글 제목을 읽지 못했습니다.');
+    const post = { id: postId(tab.url), url: tab.url.split(/[?#]/)[0], title, thumb: meta.thumb, date: meta.date };
+    const vault = await service.ready.then(() => service.run(() => service.addCollected({ posts: [post], onlyRecords: mode === 'nyaa' })));
+    sync.flush(); unlock('collect');
+    const result = { single: true, mode, pages: 1, lastPage: null, added: vault.added || 0, updated: vault.updated || 0, reason: 'single', vault, at: Date.now() };
+    notify({ type: 'supjav-done', result }); notify({ type: 'local-tab-vault-live' });
+    return { started: true, single: true, mode };
+  }
+  if (!startPage) throw new Error('supjav 일본어 목록(https://supjav.com/ja/category/uncensored-jav)이나 글 페이지를 연 탭에서 수집을 누르세요.');
   const loader = currentTabLoader(browser, tab.id, { onChallenge: () => notify({ type: 'supjav-challenge' }) });
   const { items } = await service.db.snapshot();
   const known = new Set(items.flatMap(i => { const id = i.supjav?.id || postId(i.url); return id ? [String(id)] : []; }));
   const missing = new Set(items.filter(i => i.deletedAt === null && (!i.supjav?.thumb || !i.supjav?.date)).flatMap(i => { const id = i.supjav?.id || postId(i.url); return id ? [String(id)] : []; }));
   if (mode === 'fill' && !missing.size) throw new Error('썸네일·날짜가 빈 supjav 항목이 없습니다.');
-  collector.collect({ loader, startPage, mode, untilDate, maxPages, known, missing: mode === 'fill' ? missing : null, onProgress: p => notify({ type: 'supjav-progress', ...p }) })
+  const recordKeys = new Set(items.filter(i => i.recordOnly && i.deletedAt === null && i.codeKey).map(i => i.codeKey));
+  if (mode === 'nyaa' && !recordKeys.size) throw new Error('처리할 nyaa 기록 전용 항목이 없습니다.');
+  collector.collect({ loader, startPage, mode, untilDate, maxPages, known, missing: mode === 'fill' ? missing : null, recordKeys: mode === 'nyaa' ? recordKeys : null, onProgress: p => notify({ type: 'supjav-progress', ...p }) })
     .then(async ({ posts, ...result }) => {
-      try { result.vault = await service.ready.then(() => service.run(() => service.addCollected({ posts }))); }
+      try { result.vault = await service.ready.then(() => service.run(() => service.addCollected({ posts, onlyRecords: mode === 'nyaa' }))); }
       catch (error) { result.vaultError = error instanceof Error ? error.message : String(error); }
       await collector.db.put([], { id: 'last-run', ...result }).catch(() => {});
       sync.flush();

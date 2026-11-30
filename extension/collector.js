@@ -1,3 +1,4 @@
+import { extractCode, codeKey } from './code.js';
 // supjav 일본어 목록 페이지에서 게시물 URL·제목·썸네일 URL·게시 날짜만 수집한다.
 // 사용자가 연 목록 탭에서 그대로 쪽을 넘기며 읽는다. 게시물 페이지에는 들어가지 않는다.
 export const LIST_URL = 'https://supjav.com/ja/category/uncensored-jav';
@@ -144,14 +145,15 @@ export class Collector {
   // mode 'new': 새 게시물이 하나도 없는 쪽에서 멈춤(최대 maxPages쪽).
   // mode 'date': untilDate(YYYY-MM-DD)보다 오래된 글이 나온 쪽에서 멈추고, 그 날짜 이후 글만 저장.
   // known: 서버 기준 보관함에 이미 있는 글 ID. 주면 새 글 판단을 이 목록으로 한다(다른 PC가 수집한 글 포함).
-  async collect({ loader, startPage = 1, mode = 'new', untilDate = null, maxPages = 5, onProgress = () => {}, known = null, missing = null } = {}) {
+  async collect({ loader, startPage = 1, mode = 'new', untilDate = null, maxPages = 5, onProgress = () => {}, known = null, missing = null, recordKeys = null } = {}) {
     if (this.running) throw new Error('이미 수집 중입니다.');
     const dateMode = mode === 'date';
     if (dateMode && !/^\d{4}-\d{2}-\d{2}$/.test(untilDate || '')) throw new Error('수집할 날짜를 정해 주세요.');
     this.running = true; this.stopRequested = false;
     try {
       // mode 'fill': 보관함에서 썸네일·날짜가 빈 항목(missing: 글 ID)을 목록에서 채운다. 빈 항목이 0개가 되거나 maxPages쪽에서 멈춤.
-      const fillMode = mode === 'fill';
+      // mode 'nyaa': 기록 전용 항목(recordKeys: 품번 키)을 목록 글 제목의 품번으로 찾는다. 다 찾거나 maxPages쪽에서 멈춤.
+      const fillMode = mode === 'fill' || mode === 'nyaa';
       const limit = dateMode ? MAX_DATE_PAGES : fillMode ? Math.max(1, Math.min(MAX_DATE_PAGES, Number(maxPages) || 150)) : Math.max(1, Math.min(MAX_PAGES, Number(maxPages) || 1));
       const existing = new Map((await this.db.all()).map(p => [p.id, p]));
       let added = 0, updated = 0, read = 0, reason = 'limit', detail = null, lastPage = null;
@@ -163,9 +165,9 @@ export class Collector {
           await this.delay();
           if (this.stopRequested) { reason = 'stopped'; break; }
         }
-        onProgress({ page, step: i + 1, limit, added, stage: 'request', missing: missing?.size });
+        onProgress({ page, step: i + 1, limit, added, stage: 'request', missing: (recordKeys || missing)?.size });
         let res;
-        try { res = await loader.load(pageUrl(page), { onStage: (stage, status) => onProgress({ page, step: i + 1, limit, added, stage, status, missing: missing?.size }) }); }
+        try { res = await loader.load(pageUrl(page), { onStage: (stage, status) => onProgress({ page, step: i + 1, limit, added, stage, status, missing: (recordKeys || missing)?.size }) }); }
         catch (error) {
           reason = { TimeoutError: 'timeout', TabClosed: 'tab-closed', TabMoved: 'tab-moved' }[error?.name] || 'network';
           detail = { page, error: error?.name || 'Error', message: String(error?.message || '').slice(0, 200) };
@@ -188,6 +190,7 @@ export class Collector {
           if (known) known.add(p.id);
           if (isNew) fresh++;
           if (missing && (p.thumb || p.date)) missing.delete(String(p.id));
+          if (recordKeys) recordKeys.delete(codeKey(extractCode(p.title)));
           if (!old) { const item = { ...p, firstSeenAt: now, lastSeenAt: now }; existing.set(p.id, item); changes.push(item); continue; }
           const next = { ...old, url: p.url, title: p.title, thumb: p.thumb || old.thumb, date: p.date || old.date, lastSeenAt: now };
           if (next.title !== old.title || next.thumb !== old.thumb || next.date !== old.date) updated++;
@@ -198,6 +201,7 @@ export class Collector {
         if (changes.length) await this.db.put(changes);
         if (dateMode && older) { reason = 'date-reached'; break; }
         if (fillMode && missing && !missing.size) { reason = 'filled'; break; }
+        if (recordKeys && !recordKeys.size) { reason = 'records-done'; break; }
         if (!dateMode && !fillMode && !fresh) { reason = 'caught-up'; break; }
       }
       const result = { added, updated, pages: read, lastPage, reason, detail, mode, untilDate: dateMode ? untilDate : null, total: existing.size, at: this.now() };
@@ -221,7 +225,7 @@ export const POST_META_SCRIPT = `(() => {
   const pick = img => img && (img.getAttribute('data-original') || img.getAttribute('src')) || '';
   const body = [...document.querySelectorAll('article img, .post-content img, .content img')].map(pick).find(u => /img\.supjav\.com/.test(u)) || '';
   return { og: q('meta[property="og:image"]')?.content || q('link[rel="image_src"]')?.href || '', img: body,
-    published: q('meta[property="article:published_time"]')?.content || '', meta: (q('.post-meta, .meta, time, .date')?.textContent || '').slice(0, 300) };
+    published: q('meta[property="article:published_time"]')?.content || '', title: (q('h1')?.textContent || q('meta[property="og:title"]')?.content || document.title || '').trim().replace(/\\s+/g, ' ').slice(0, 1000), meta: (q('.post-meta, .meta, time, .date')?.textContent || '').slice(0, 300) };
 })()`;
 
 export function parsePostMeta(raw) {

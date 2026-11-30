@@ -424,3 +424,17 @@ test('newest = post date; same date by seq, list-collected without seq by saved 
     it('d', 5, { id: '5', date: '2026-11-02' }, tab), it('x', 7, { id: '1', date: '2026-11-03' }), it('y', 6, { id: '2', date: '2026-11-03' })];
   assert.deepEqual(items.sort(newestCompare).map(i => i.id), ['x', 'y', 'd', 'b', 'a', 'plain-new', 'plain-old']);
 });
+
+test('nyaa record mode: links record-only items by title code, keeps status, adds no new posts', async () => {
+  const f = fixture(0); await f.service.ready;
+  const at = Date.now();
+  await f.db.commit({ items: [{ id: 'code:4771354', url: '', urls: [], title: '4771354', status: 'done', note: '', tags: [], createdAt: at, updatedAt: at, lastViewedAt: null, completedAt: at, deletedAt: null, warning: false, sources: [], code: '4771354', codeKey: '4771354', recordOnly: true, nyaa: { downloaded: { count: 1 } } }] });
+  const r = await f.service.addCollected({ onlyRecords: true, posts: [
+    { id: '900', url: 'https://supjav.com/ja/900.html', title: 'FC2PPV 4771354 テスト', thumb: 'https://img.supjav.com/a.jpg', date: '2026-11-20' },
+    { id: '901', url: 'https://supjav.com/ja/901.html', title: 'FC2PPV 1111111 別', date: '2026-11-20' }] });
+  assert.deepEqual([r.added, r.records, r.recordsLeft], [0, 1, 0]);
+  const { items } = await f.db.snapshot();
+  assert.equal(items.length, 1, 'no new posts added');
+  const i = items[0];
+  assert.deepEqual([i.recordOnly, i.url, i.status, i.supjav.thumb, i.nyaa.downloaded.count], [false, 'https://supjav.com/ja/900.html', 'done', 'https://img.supjav.com/a.jpg', 1]);
+});

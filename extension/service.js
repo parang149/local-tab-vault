@@ -1,3 +1,4 @@
+import { extractCode, codeKey } from './code.js';
 import { check, source, sourceKey, sameTab, newItem, queryItems, validateBackup, restricted, newestCompare } from './model.js';
 import { POST_META_SCRIPT, parsePostMeta, fillSupjav, applyListPost, postId } from './collector.js';
 
@@ -308,7 +309,7 @@ export class VaultService {
   }
   // supjav 수집 글을 보관함 항목으로 넣는다. 같은 URL이 이미 있으면(완료·휴지통 포함) 건너뛴다.
   // 게시 날짜가 오래된 글부터 저장해 저장 순서가 시간순을 유지하게 한다.
-  async addCollected({ posts }) {
+  async addCollected({ posts, onlyRecords = false }) {
     check(Array.isArray(posts) && posts.length <= 10000, '수집 결과가 올바르지 않습니다.');
     const { items } = await this.db.snapshot();
     const urls = new Set(items.map(i => i.url));
@@ -329,6 +330,20 @@ export class VaultService {
         const topPos = Math.max(...known.map(p => p.day.pos)), max = Math.max(...known.map(cur));
         for (const p of ps) if (p.day.pos > topPos) p.seq = max + p.day.pos - topPos;
       } else if (bottom && !items.some(i => i.supjav?.date === ps[0].date && i.supjav?.seq != null)) for (const p of ps) p.seq = p.day.pos + 1; // 위가 잘림: 그 날짜에 번호가 하나도 없을 때만
+    }
+    // nyaa 기록 처리: 새 글은 넣지 않고, 제목 품번이 같은 기록 전용 항목에 supjav 주소·제목·썸네일·날짜를 붙여 보통 항목으로(상태 유지)
+    if (onlyRecords) {
+      const recs = new Map(items.filter(i => i.recordOnly && i.deletedAt === null && i.codeKey).map(i => [i.codeKey, i]));
+      const done = new Map();
+      for (const p of ordered) {
+        const it = recs.get(codeKey(extractCode(p.title)));
+        if (!it || done.has(it.id)) continue;
+        it.recordOnly = false; it.url = p.url; it.urls = [...new Set([p.url, ...(it.urls || [])])];
+        applyListPost(it, p); done.set(it.id, it);
+      }
+      if (done.size) await this.db.commit({ items: [...done.values()] });
+      const recordsLeft = (await this.db.snapshot()).items.filter(i => i.recordOnly && i.deletedAt === null).length;
+      return { added: 0, skipped: 0, records: done.size, recordsLeft, verified: 0 };
     }
     const filled = new Map();
     for (const p of ordered) {

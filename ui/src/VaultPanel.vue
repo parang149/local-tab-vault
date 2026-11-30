@@ -22,6 +22,10 @@ const windowId = ref<number>()
 const result = ref<ListResult | null>(null)
 const page = ref(1)
 const view = ref<'active' | 'reviewing' | 'done' | 'all' | 'trash'>('active')
+// 완료·전체 탭에서만: 받음 여부 선택
+const got = ref<'all' | 'download' | 'notdownload'>('all')
+const gotShown = computed(() => view.value === 'done' || view.value === 'all')
+const gotTabs = computed(() => [['all', view.value === 'done' ? '전체 완료' : '전체'], ['download', '다운로드'], ['notdownload', '다운로드 안 함']].map(([value, label]) => ({ value, label: (result.value as any)?.gotCounts ? `${label} ${(result.value as any).gotCounts[value]}` : label })))
 const sort = ref('newest')
 const source = ref('all')
 const search = ref('')
@@ -43,7 +47,7 @@ async function task(fn: () => Promise<void>) {
 function refreshSoon() { if (busy.value) pendingRefresh = true; else void task(reload) }
 
 async function reload() {
-  const r = await rpc<ListResult>('list', { page: page.value, search: search.value, status: view.value === 'all' || view.value === 'trash' ? '' : view.value, sort: sort.value, source: source.value, trash: view.value === 'trash' })
+  const r = await rpc<ListResult>('list', { page: page.value, search: search.value, status: view.value === 'all' || view.value === 'trash' ? '' : view.value, sort: sort.value, source: source.value, got: gotShown.value ? got.value : 'all', trash: view.value === 'trash' })
   result.value = r; page.value = r.page; selected.value = new Set()
 }
 const remaining = computed(() => result.value ? result.value.counts.unread + result.value.counts.reviewing : null)
@@ -54,9 +58,9 @@ const tabs = computed(() => {
     { label: '전체', value: 'all' }, { label: `휴지통${c?.trash ? ` ${c.trash}` : ''}`, value: 'trash' },
   ]
 })
-const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '도메인', value: 'domain' }, { label: '제목', value: 'title' }, { label: '최근 확인', value: 'recent' }]
+const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }]
 const STATUS = { unread: '미확인', reviewing: '확인 중', done: '완료' } as Record<string, string>
-watch([view, sort, source], () => { page.value = 1; selecting.value = false; void task(reload) })
+watch([view, sort, source, got], () => { page.value = 1; selecting.value = false; void task(reload) })
 // 작업 시작은 지금 보는 정렬 방향을 따른다(최신순이면 화면 아래 = 더 오래된 항목으로 진행)
 watch(sort, value => void rpc('setWorkOrder', { order: value === 'newest' ? 'newest' : 'oldest' }).catch(() => {}), { immediate: true })
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -90,11 +94,13 @@ const saveCode = () => { const i = info.item; if (!i) return; void rpc('mutate',
 const when = (t: number | null | undefined) => t ? new Date(t).toLocaleString('ko-KR', { hour12: false }) : ''
 // nyaa 기록 요약(서버가 계산): 열람·검색·다운로드 횟수와 마지막 시각, 저장 경로
 const isoWhen = (t?: string | null) => t ? new Date(t).toLocaleString('ko-KR', { hour12: false }) : ''
+// nyaa 토렌트 번호(sukebei-123 / nyaa-123) → 토렌트 페이지 주소
+const torrentUrl = (t: string) => { const m = /^(sukebei|nyaa)-(\d+)$/.exec(t); return m ? `https://${m[1] === 'sukebei' ? 'sukebei.' : ''}nyaa.si/view/${m[2]}` : /^\d+$/.test(t) ? `https://nyaa.si/view/${t}` : '' }
 function nyaaRows(n: any): string[][] {
   if (!n) return []
   const row = (label: string, s: any) => s?.count ? [label, `${s.count}회 · 마지막 ${isoWhen(s.last)}`] : [label, '']
   const d = n.downloaded
-  return [row('nyaa 열람', n.viewed), row('nyaa 검색', n.searched), row('nyaa 다운로드', d), ['저장 경로', d?.savepath || '']]
+  return [row('nyaa 열람', n.viewed), row('nyaa 검색', n.searched), row('nyaa 다운로드', d), ['저장 경로', [d?.slot, d?.savepath].filter(Boolean).join(' · ')], ['nyaa 주소', (d?.torrents || []).map(torrentUrl).filter(Boolean).join('\n')]]
 }
 const detailRows = computed(() => {
   const i = info.item
@@ -254,13 +260,13 @@ const KEY = 'supjav-collect'
 const saved = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') } catch { return {} } })()
 const settingsOpen = ref(localStorage.getItem('supjav-settings-open') === '1')
 watch(settingsOpen, v => localStorage.setItem('supjav-settings-open', v ? '1' : '0'))
-const collect = reactive({ mode: ['date', 'fill'].includes(saved.mode) ? saved.mode : 'new', maxPages: Number(saved.maxPages) || 5, fillPages: Number(saved.fillPages) || 150, untilDate: saved.untilDate || '', running: false, status: 'supjav 일본어 목록 탭을 열고 수집을 누르세요.', error: false })
+const collect = reactive({ mode: ['date', 'fill', 'nyaa'].includes(saved.mode) ? saved.mode : 'new', maxPages: Number(saved.maxPages) || 5, fillPages: Number(saved.fillPages) || 150, untilDate: saved.untilDate || '', running: false, status: 'supjav 일본어 목록 탭을 열고 수집을 누르세요.', error: false })
 watch(() => [collect.mode, collect.maxPages, collect.fillPages, collect.untilDate], () => localStorage.setItem(KEY, JSON.stringify({ mode: collect.mode, maxPages: collect.maxPages, fillPages: collect.fillPages, untilDate: collect.untilDate })))
 async function startCollect() {
   if (collect.mode === 'date' && !collect.untilDate) { Object.assign(collect, { status: '날짜까지 수집하려면 날짜를 정해 주세요.', error: true }); return }
   try {
-    const r = await rpc<{ startPage: number }>('supjavStart', { windowId: windowId.value, mode: collect.mode, maxPages: collect.mode === 'fill' ? Math.max(1, Math.min(200, collect.fillPages || 150)) : Math.max(1, Math.min(100, collect.maxPages || 5)), untilDate: collect.untilDate })
-    Object.assign(collect, { running: true, status: `${r.startPage}쪽부터 수집을 시작합니다.`, error: false })
+    const r = await rpc<{ startPage: number; single?: boolean }>('supjavStart', { windowId: windowId.value, mode: collect.mode, maxPages: collect.mode === 'fill' || collect.mode === 'nyaa' ? Math.max(1, Math.min(200, collect.fillPages || 150)) : Math.max(1, Math.min(100, collect.maxPages || 5)), untilDate: collect.untilDate })
+    if (!r.single) Object.assign(collect, { running: true, status: `${r.startPage}쪽부터 수집을 시작합니다.`, error: false })
   } catch (e) { Object.assign(collect, { status: e instanceof Error ? e.message : String(e), error: true }) }
 }
 function stopCollect() { void rpc('supjavStop').then(() => Object.assign(collect, { status: '지금 쪽을 마치고 멈춥니다…', error: false })).catch(() => {}) }
@@ -319,7 +325,7 @@ function onMessage(m: any) {
   if (m?.type === 'vault-busy') vaultBusy.value = m.busy
   if (m?.type === 'supjav-progress') Object.assign(collect, { running: true, status: describeProgress(m), error: false })
   if (m?.type === 'supjav-challenge') Object.assign(collect, { status: '수집 탭에 Cloudflare 확인 화면이 떴습니다. 그 탭에서 직접 통과하면 이어서 수집합니다(최대 3분).', error: false })
-  if (m?.type === 'supjav-done') Object.assign(collect, { running: false, status: m.error ? m.error : '수집 완료: ' + describeRun(m.result), error: !!m.error || !['caught-up', 'date-reached', 'limit', 'stopped', 'end', 'filled'].includes(m.result?.reason) })
+  if (m?.type === 'supjav-done') Object.assign(collect, { running: false, status: m.error ? m.error : '수집 완료: ' + describeRun(m.result), error: !!m.error || !['caught-up', 'date-reached', 'limit', 'stopped', 'end', 'filled', 'records-done', 'single'].includes(m.result?.reason) })
 }
 const onChannel = (event: MessageEvent) => { if (event.data !== 'theme') refreshSoon() }
 onMounted(() => {
@@ -375,9 +381,9 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
           <UButton v-if="!wide" size="md" color="neutral" variant="ghost" :icon="settingsOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" :aria-label="settingsOpen ? '설정 접기' : '설정 펴기'" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen" />
         </div>
         <div v-show="wide || settingsOpen" class="mt-2 flex flex-wrap items-center gap-2">
-          <USelect v-model="collect.mode" size="md" :items="[{ label: '새 글만', value: 'new' }, { label: '날짜까지', value: 'date' }, { label: '빈 칸 채우기', value: 'fill' }]" class="w-32" aria-label="수집 범위" />
+          <USelect v-model="collect.mode" size="md" :items="[{ label: '새 글만', value: 'new' }, { label: '날짜까지', value: 'date' }, { label: '빈 칸 채우기', value: 'fill' }, { label: 'nyaa 기록 처리', value: 'nyaa' }]" class="w-32" aria-label="수집 범위" />
           <span v-if="collect.mode === 'new'" class="flex items-center gap-1.5 whitespace-nowrap">최대 <UInputNumber v-model="collect.maxPages" size="md" :min="1" :max="100" class="w-24" aria-label="최대 쪽 수" />쪽</span>
-          <span v-else-if="collect.mode === 'fill'" class="flex items-center gap-1.5 whitespace-nowrap" title="보관함에서 썸네일·날짜가 빈 supjav 항목을 목록에서 채움. 빈 항목이 0개가 되면 멈춤">최대 <UInputNumber v-model="collect.fillPages" size="md" :min="1" :max="200" class="w-24" aria-label="채우기 최대 쪽 수" />쪽</span>
+          <span v-else-if="collect.mode === 'fill' || collect.mode === 'nyaa'" class="flex items-center gap-1.5 whitespace-nowrap" title="보관함에서 썸네일·날짜가 빈 supjav 항목을 목록에서 채움. 빈 항목이 0개가 되면 멈춤">최대 <UInputNumber v-model="collect.fillPages" size="md" :min="1" :max="200" class="w-24" aria-label="채우기 최대 쪽 수" />쪽</span>
           <UInput v-else v-model="collect.untilDate" size="md" type="date" aria-label="이 날짜까지 수집" />
         </div>
         <p v-show="wide || settingsOpen || collect.running" class="mt-2 text-xs" :class="collect.error ? 'text-error' : 'text-muted'" aria-live="polite">{{ collect.status }}</p>
@@ -400,9 +406,10 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
         </div>
       </div>
       <UTabs v-model="view" :items="tabs" :content="false" size="md" class="w-full" />
+      <UTabs v-if="gotShown" v-model="got" :items="gotTabs" :content="false" size="sm" class="w-full" aria-label="받음 여부" />
       <div class="flex gap-1.5">
         <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모 검색" class="min-w-0 flex-1" :maxlength="500" />
-        <USelect v-model="source" size="md" :items="[{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: 'nyaa 기록만', value: 'record' }]" class="w-32" aria-label="출처" />
+        <USelect v-model="source" size="md" :items="[{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }]" class="w-32" aria-label="출처" />
         <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
         <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="task(reload)" />
       </div>
@@ -452,7 +459,7 @@ ${item.url}`"
           <button type="button" class="min-w-0 flex-1 text-left disabled:cursor-default" :disabled="busy || item.warning || item.deletedAt !== null" :title="`${item.title}\n${item.url}`"
             @click="selecting ? toggle(item.id) : itemAction('open', item)" @auxclick="middleClick($event, item)">
             <span class="block truncate font-medium">{{ item.title || '(제목 없음)' }}</span>
-            <span class="block truncate text-xs text-muted">{{ STATUS[item.status] }} · {{ domain(item.url) }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template><template v-if="item.warning"> · 제한 URL</template><template v-if="item.note"> · 메모</template><template v-if="(item as any).nyaa?.downloaded?.count"> · 받음</template></span>
+            <span class="block truncate text-xs text-muted">{{ STATUS[item.status] }} · {{ domain(item.url) }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template><template v-if="item.warning"> · 제한 URL</template><template v-if="item.note"> · 메모</template><template v-if="(item as any).nyaa?.downloaded?.count"> · 받음<template v-if="(item as any).nyaa.downloaded.slot"> · {{ (item as any).nyaa.downloaded.slot }}</template></template></span>
           </button>
           <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
             <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-ellipsis-vertical" aria-label="항목 메뉴" :disabled="busy" />
@@ -540,7 +547,7 @@ ${item.url}`"
           <img v-if="info.item.supjav?.thumb" :src="info.item.supjav.thumb" alt="" referrerpolicy="no-referrer" class="w-full rounded-md bg-accented object-contain" />
           <a :href="info.item.url" target="_blank" rel="noreferrer noopener" class="break-all text-primary hover:underline">{{ info.item.url }}</a>
           <dl class="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5">
-            <template v-for="r in detailRows" :key="r[0]"><dt class="text-muted">{{ r[0] }}</dt><dd class="break-words whitespace-pre-wrap">{{ r[1] }}</dd></template>
+            <template v-for="r in detailRows" :key="r[0]"><dt class="text-muted">{{ r[0] }}</dt><dd class="break-words whitespace-pre-wrap"><template v-if="r[0] === 'nyaa 주소'"><a v-for="u in r[1].split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline">{{ u }}</a></template><template v-else>{{ r[1] }}</template></dd></template>
             <dt class="text-muted">품번</dt>
             <dd class="flex flex-wrap items-center gap-2">
               <span class="font-mono">{{ (info.item as any).code || '(없음)' }}</span>

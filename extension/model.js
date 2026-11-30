@@ -32,13 +32,19 @@ export function newestCompare(a, b) {
 export function queryItems(items, options = {}) {
   const q = String(options.search || '').toLocaleLowerCase();
   const counts = { total: 0, unread: 0, reviewing: 0, done: 0, trash: 0 };
-  for (const i of items) { if (i.recordOnly && options.source !== 'record') continue; if (i.deletedAt !== null) counts.trash++; else { counts.total++; counts[i.status]++; } }
-  const filtered = items.filter(i => (options.trash ? i.deletedAt !== null : i.deletedAt === null) && (options.source !== 'supjav' || isSupjav(i)) && (options.source !== 'nocode' || !i.codeKey) && (options.source === 'record' || !i.recordOnly) && (!options.status || (options.status==='active' ? i.status!=='done' : i.status === options.status)) && (!q || `${i.title}\n${i.url}\n${i.note}\n${i.tags.join(' ')}\n${i.code || ''}`.toLocaleLowerCase().includes(q)));
+  // 기록 전용(nyaa에서만 접한 품번)도 목록·개수에 포함(완료 상태, 서버 0.6.1부터 처음부터 완료)
+  const shown = () => true;
+  for (const i of items) { if (!shown(i)) continue; if (i.deletedAt !== null) counts.trash++; else { counts.total++; counts[i.status]++; } }
+  const base = items.filter(i => (options.trash ? i.deletedAt !== null : i.deletedAt === null) && (options.source !== 'supjav' || isSupjav(i)) && (options.source !== 'nocode' || !i.codeKey) && shown(i) && (options.source !== 'download' || !!i.nyaa?.downloaded?.count) && (options.source !== 'notdownload' || !i.nyaa?.downloaded?.count) && (!options.status || (options.status==='active' ? i.status!=='done' : i.status === options.status)) && (!q || `${i.title}\n${i.url}\n${i.note}\n${i.tags.join(' ')}\n${i.code || ''}`.toLocaleLowerCase().includes(q)));
+  // 받음 여부(완료·전체 탭의 작은 선택): got = 'download' | 'notdownload'
+  const got = i => !!i.nyaa?.downloaded?.count;
+  const gotCounts = { all: base.length, download: base.filter(got).length, notdownload: base.filter(i => !got(i)).length };
+  const filtered = base.filter(i => options.got === 'download' ? got(i) : options.got === 'notdownload' ? !got(i) : true);
   const compare = options.sort === 'domain' ? (a,b) => domain(a.url).localeCompare(domain(b.url), 'ko') : options.sort === 'title' ? (a,b) => a.title.localeCompare(b.title, 'ko') : options.sort === 'recent' ? (a,b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0) : options.sort === 'newest' ? newestCompare : (a,b) => a.createdAt - b.createdAt;
   filtered.sort((a,b) => compare(a,b) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const page = Math.max(1, Math.min(pages, Number(options.page) || 1));
-  return { counts, total: filtered.length, page, pages, items: filtered.slice((page-1)*PAGE_SIZE, page*PAGE_SIZE) };
+  return { counts, gotCounts, total: filtered.length, page, pages, items: filtered.slice((page-1)*PAGE_SIZE, page*PAGE_SIZE) };
 }
 export function validateBackup(data) {
   check(data && data.format === 'local-tab-vault' && [1,2,3].includes(data.version) && Array.isArray(data.items) && Array.isArray(data.jobs) && Array.isArray(data.checkpoints) && (data.settings === undefined || (Array.isArray(data.settings) && data.settings.every(s => s && typeof s.id === 'string'))), '지원하지 않는 백업 형식입니다.');

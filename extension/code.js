@@ -21,6 +21,8 @@ export const codeKey = code => (code ? String(code).toUpperCase().replaceAll('-'
 // 항목에 code·codeKey를 채운다 (직접 입력한 codeManual이 있으면 그것을 우선). 바뀌었으면 true.
 export function applyCode(item) {
   if (!item || typeof item !== 'object') return false;
+  // 기록 전용(nyaa에서만 접한 품번)은 제목이 품번 그대로라 다시 계산하지 않고 서버가 준 품번 유지
+  if (item.recordOnly && item.codeKey) return false;
   const manual = typeof item.codeManual === 'string' && item.codeManual.trim() ? item.codeManual.trim() : null;
   const code = manual || extractCode(item.title);
   const key = codeKey(code);
