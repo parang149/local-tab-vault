@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "로컬 탭 보관함",
-  "version": "2.1.3",
+  "version": "2.1.3.1",
   "description": "브라우저 탭을 보관하고 하나씩 살펴보는 보관함. supjav 일본어 목록 수집, 선택 시 사용자가 지정한 hitomi-web 서버와 동기화.",
   "browser_specific_settings": {
     "gecko": {
@@ -17,7 +17,8 @@
   "permissions": [
     "tabs",
     "sessions",
-    "https://supjav.com/*"
+    "https://supjav.com/*",
+    "https://fc2db.net/*"
   ],
   "optional_permissions": [
     "cookies",
@@ -43,5 +44,5 @@
     "page": "ui/manager.html",
     "open_in_tab": true
   },
-  "content_security_policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://img.supjav.com; connect-src https://supjav.com http: https:; object-src 'none'; base-uri 'none'; form-action 'none'"
+  "content_security_policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://img.supjav.com https://img.fc2db.net; connect-src https://supjav.com http: https:; object-src 'none'; base-uri 'none'; form-action 'none'"
 }

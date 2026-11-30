@@ -102,12 +102,19 @@ function nyaaRows(n: any): string[][] {
   const d = n.downloaded
   return [row('nyaa 열람', n.viewed), row('nyaa 검색', n.searched), row('nyaa 다운로드', d), ['저장 경로', [d?.slot, d?.savepath].filter(Boolean).join(' · ')], ['nyaa 주소', (d?.torrents || []).map(torrentUrl).filter(Boolean).join('\n')]]
 }
+// FC2DB 정보(판매일·수록 시간·모자이크·판매자·출연자)
+function fc2Rows(f: any): string[][] {
+  if (!f) return []
+  if (f.missing) return [['FC2DB', '정보 없음']]
+  return [['판매일', f.date || ''], ['수록 시간', f.duration || ''], ['모자이크', f.mosaic || ''], ['판매자', f.seller?.name || ''], ['출연자', (f.actors || []).map((a: any) => a.name).join(', ')]]
+}
+const thumbOf = (i: any) => i?.supjav?.thumb || i?.fc2?.thumb || ''
 const detailRows = computed(() => {
   const i = info.item
   if (!i) return []
   return [['상태', i.deletedAt !== null ? '휴지통' : STATUS[i.status]], ['수집 날짜', when(i.createdAt)], ['포스트 날짜', i.supjav?.date || ''],
     ['완료 날짜', when(i.completedAt)], ['마지막 확인', when(i.lastViewedAt)], ['휴지통 이동', when(i.deletedAt)], ['태그', i.tags.join(', ')], ['메모', i.note],
-    ['다른 주소', ((i as any).urls || []).filter((u: string) => u !== i.url).join(', ')], ...nyaaRows((i as any).nyaa)].filter(r => r[1])
+    ['다른 주소', ((i as any).urls || []).filter((u: string) => u !== i.url).join(', ')], ...nyaaRows((i as any).nyaa), ...fc2Rows((i as any).fc2)].filter(r => r[1])
 })
 const gridView = ref(wide && localStorage.getItem('manager-layout') === 'grid')
 watch(gridView, v => localStorage.setItem('manager-layout', v ? 'grid' : 'list'))
@@ -269,6 +276,17 @@ async function startCollect() {
     if (!r.single) Object.assign(collect, { running: true, status: `${r.startPage}쪽부터 수집을 시작합니다.`, error: false })
   } catch (e) { Object.assign(collect, { status: e instanceof Error ? e.message : String(e), error: true }) }
 }
+// FC2DB 정보 수집(fc2db 탭에서)
+const fc2s = reactive({ running: false, max: Number(localStorage.getItem('fc2-max')) || 200, status: 'fc2db.net 페이지를 연 탭에서 수집을 누르세요. 사람 인증이 뜨면 그 탭에서 직접 통과하면 이어서 진행합니다.', error: false })
+watch(() => fc2s.max, v => localStorage.setItem('fc2-max', String(v)))
+async function startFc2() {
+  try {
+    const r = await rpc<{ count: number; left: number }>('fc2Start', { windowId: windowId.value, max: fc2s.max })
+    Object.assign(fc2s, { running: true, status: `${r.count}개 수집 시작 (남은 대상 ${r.left}개)`, error: false })
+  } catch (e) { Object.assign(fc2s, { status: e instanceof Error ? e.message : String(e), error: true }) }
+}
+function stopFc2() { void rpc('fc2Stop').then(() => Object.assign(fc2s, { status: '지금 작품을 마치고 멈춥니다…', error: false })).catch(() => {}) }
+const FC2_REASON: Record<string, string> = { end: '끝까지 처리', stopped: '중지 버튼으로 멈춤', challenge: '사람 인증을 3분 안에 통과하지 않아 멈춤', 'tab-closed': '수집하던 탭이 닫혀 멈춤' }
 function stopCollect() { void rpc('supjavStop').then(() => Object.assign(collect, { status: '지금 쪽을 마치고 멈춥니다…', error: false })).catch(() => {}) }
 const openManager = () => void task(() => rpc('openManager', { windowId: windowId.value }))
 const SYNC: Record<string, { label: string; color: string }> = {
@@ -323,6 +341,9 @@ function onMessage(m: any) {
   if (m?.type === 'vault-sync-status') sync.value = m
   if (m?.type === 'fc-status') { const { type: _t, ...rest } = m; fc.value = rest }
   if (m?.type === 'vault-busy') vaultBusy.value = m.busy
+  if (m?.type === 'fc2-progress') Object.assign(fc2s, { running: true, status: `${m.done + 1}/${m.total} · ${m.code} 읽는 중… · 저장 ${m.ok} · 정보 없음 ${m.missing}`, error: false })
+  if (m?.type === 'fc2-challenge') Object.assign(fc2s, { status: 'fc2db 탭에 사람 인증 화면이 떴습니다. 그 탭에서 직접 통과하면 이어서 진행합니다(최대 3분).', error: false })
+  if (m?.type === 'fc2-done') Object.assign(fc2s, { running: false, status: m.error ? m.error : `FC2 정보: 저장 ${m.result.ok} · 정보 없음 ${m.result.missing} · 실패 ${m.result.failed} · 남은 대상 ${m.result.left} · ${FC2_REASON[m.result.reason] || m.result.reason}`, error: !!m.error || !['end', 'stopped'].includes(m.result?.reason) })
   if (m?.type === 'supjav-progress') Object.assign(collect, { running: true, status: describeProgress(m), error: false })
   if (m?.type === 'supjav-challenge') Object.assign(collect, { status: '수집 탭에 Cloudflare 확인 화면이 떴습니다. 그 탭에서 직접 통과하면 이어서 수집합니다(최대 3분).', error: false })
   if (m?.type === 'supjav-done') Object.assign(collect, { running: false, status: m.error ? m.error : '수집 완료: ' + describeRun(m.result), error: !!m.error || !['caught-up', 'date-reached', 'limit', 'stopped', 'end', 'filled', 'records-done', 'single'].includes(m.result?.reason) })
@@ -389,6 +410,16 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
         <p v-show="wide || settingsOpen || collect.running" class="mt-2 text-xs" :class="collect.error ? 'text-error' : 'text-muted'" aria-live="polite">{{ collect.status }}</p>
       </section>
 
+      <section v-if="show('supjav')" class="rounded-lg border border-default p-3" aria-label="FC2 정보 수집">
+        <div class="flex items-center gap-1.5">
+          <strong class="mr-auto">FC2 정보 (fc2db)</strong>
+          <span class="flex items-center gap-1.5 whitespace-nowrap text-sm">최대 <UInputNumber v-model="fc2s.max" size="md" :min="1" :max="5000" class="w-24" aria-label="한 번에 처리할 최대 개수" />개</span>
+          <UButton v-if="fc2s.running" size="md" color="error" icon="i-lucide-circle-stop" @click="stopFc2">중지</UButton>
+          <UButton v-else size="md" icon="i-lucide-download" :disabled="!!vaultBusy" :title="vaultBusy ? '다른 작업 중에는 쓸 수 없습니다' : '지금 보고 있는 fc2db 탭에서 FC2 품번 정보 수집 시작'" @click="startFc2">수집</UButton>
+        </div>
+        <p class="mt-2 text-xs" :class="fc2s.error ? 'text-error' : 'text-muted'" aria-live="polite">{{ fc2s.status }}</p>
+      </section>
+
       <p v-if="wide && show('capture')" class="text-sm text-muted">현재 창 또는 모든 일반 창의 열린 탭을 보관함(이 PC)에 저장하고, 저장된 것을 다시 읽어 검증한 뒤 탭을 닫습니다. 서버에는 바로 올라가고, 연결이 끊겨 있으면 연결된 뒤 올라갑니다. 같은 주소는 합칩니다. about: 같은 브라우저 내부 탭, supjav 목록 페이지, 로딩 중인 탭은 저장하지 않습니다.</p>
       <div v-if="show('capture')" class="flex gap-1.5">
         <USelect v-model="scope" size="md" :items="[{ label: '현재 창', value: 'current' }, { label: '모든 일반 창', value: 'all' }]" class="w-32" aria-label="저장 범위" />
@@ -438,7 +469,7 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
           <button type="button" class="text-left disabled:cursor-default" :disabled="busy || item.warning || item.deletedAt !== null" :title="`${item.title}
 ${item.url}`"
             @click="selecting ? toggle(item.id) : itemAction('open', item)" @auxclick="middleClick($event, item)">
-            <img v-if="item.supjav?.thumb" :src="item.supjav.thumb" alt="" loading="lazy" referrerpolicy="no-referrer" class="aspect-[320/216] w-full bg-accented object-cover" />
+            <img v-if="thumbOf(item)" :src="thumbOf(item)" alt="" loading="lazy" referrerpolicy="no-referrer" class="aspect-[320/216] w-full bg-accented object-cover" />
             <span v-else class="grid aspect-[320/216] w-full place-items-center bg-accented text-muted"><UIcon name="i-lucide-image-off" class="size-6" /></span>
             <span class="line-clamp-2 px-2.5 pt-2 text-sm leading-snug">{{ item.title || '(제목 없음)' }}</span>
           </button>
@@ -544,7 +575,7 @@ ${item.url}`"
     <UModal v-model:open="info.open" title="상세 정보" :description="info.item?.title || '(제목 없음)'">
       <template #body>
         <div v-if="info.item" class="flex flex-col gap-3 text-sm">
-          <img v-if="info.item.supjav?.thumb" :src="info.item.supjav.thumb" alt="" referrerpolicy="no-referrer" class="w-full rounded-md bg-accented object-contain" />
+          <img v-if="thumbOf(info.item)" :src="thumbOf(info.item)" alt="" referrerpolicy="no-referrer" class="w-full rounded-md bg-accented object-contain" />
           <a :href="info.item.url" target="_blank" rel="noreferrer noopener" class="break-all text-primary hover:underline">{{ info.item.url }}</a>
           <dl class="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5">
             <template v-for="r in detailRows" :key="r[0]"><dt class="text-muted">{{ r[0] }}</dt><dd class="break-words whitespace-pre-wrap"><template v-if="r[0] === 'nyaa 주소'"><a v-for="u in r[1].split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline">{{ u }}</a></template><template v-else>{{ r[1] }}</template></dd></template>

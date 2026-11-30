@@ -383,6 +383,15 @@ export class VaultService {
     });
     return {removed:ids.length};
   }
+  // FC2DB 정보 저장(fc2db.js). 항목이 없거나 휴지통이면 건너뜀
+  async setFc2({ id, fc2 }) {
+    const { items } = await this.db.snapshot();
+    const item = items.find(i => i.id === id);
+    if (!item || item.deletedAt !== null) return { saved: false };
+    item.fc2 = fc2; item.updatedAt = Date.now();
+    await this.db.commit({ items: [item] });
+    return { saved: true };
+  }
   async mutate({ ids, action, note, tags, status }) {
     check(Array.isArray(ids) && ids.length > 0 && ids.length <= 100000, '항목을 선택하세요.');
     const { items } = await this.db.snapshot(); const byId = new Map(items.map(i => [i.id,i]));

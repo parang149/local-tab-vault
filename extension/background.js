@@ -3,13 +3,15 @@ import { VaultService } from './service.js';
 import { Collector, CollectorDB, currentTabLoader, listPage, postId, POST_META_SCRIPT, parsePostMeta } from './collector.js';
 import { ServerSync } from './sync.js';
 import { FcNyaa } from './fcnyaa.js';
+import { Fc2Runner, FC2_KEY, isFc2dbUrl } from './fc2db.js';
 const collector = new Collector(new CollectorDB());
+const fc2 = new Fc2Runner(browser);
 const pages = ['ui/sidebar.html', 'ui/manager.html'].map(p => browser.runtime.getURL(p));
 const notify = message => void browser.runtime.sendMessage(message).catch(() => {});
 // 수집과 열린 탭 보관은 동시에 돌지 않는다. busy: null | 'collect' | 'capture'
 let busy = null, busyTimer = null;
 function lock(kind) {
-  if (busy === 'collect') throw new Error('supjav 수집 중입니다. 끝난 뒤 다시 시도하세요.');
+  if (busy === 'collect') throw new Error('수집 중입니다(supjav 또는 FC2 정보). 끝난 뒤 다시 시도하세요.');
   if (busy === 'capture') throw new Error('탭 정리 중입니다. 끝난 뒤 다시 시도하세요.');
   busy = kind; notify({ type: 'vault-busy', busy });
   clearTimeout(busyTimer); if (kind === 'capture') busyTimer = setTimeout(() => unlock('capture'), 120000); // 확인창을 닫지 않고 둔 경우 대비
@@ -62,12 +64,35 @@ async function startHere({ windowId, mode, untilDate, maxPages }) {
   return { started: true, startPage, mode };
   } catch (error) { unlock('collect'); throw error; }
 }
+// FC2DB 정보 수집: fc2db 탭에서 시작, 그 탭이 work/{품번}/ 을 차례로 연다(fc2db-plan.md)
+async function startFc2({ windowId, max }) {
+  if (fc2.running) throw new Error('이미 FC2 정보를 수집 중입니다.');
+  lock('collect');
+  try {
+    const [tab] = await browser.tabs.query(Number.isInteger(windowId) ? { active: true, windowId } : { active: true, lastFocusedWindow: true });
+    if (!tab || tab.incognito || !isFc2dbUrl(tab.url)) throw new Error('fc2db.net 페이지를 연 탭에서 FC2 정보 수집을 누르세요.');
+    const { items } = await service.db.snapshot();
+    const all = items.filter(i => i.deletedAt === null && FC2_KEY.test(i.codeKey || '') && !i.fc2).sort((a, b) => b.createdAt - a.createdAt);
+    if (!all.length) throw new Error('FC2 정보가 없는 FC2 품번 항목이 없습니다.');
+    const targets = all.slice(0, Math.max(1, Math.min(5000, Number(max) || 200))).map(i => ({ id: i.id, code: i.codeKey }));
+    fc2.run({ tabId: tab.id, targets,
+      save: (id, data) => service.ready.then(() => service.run(() => service.setFc2({ id, fc2: data }))),
+      onProgress: p => notify({ type: 'fc2-progress', ...p, left: all.length - p.done }),
+      onChallenge: () => { void browser.tabs.update(tab.id, { active: true }).catch(() => {}); void browser.windows.update(tab.windowId, { focused: true }).catch(() => {}); notify({ type: 'fc2-challenge' }); } })
+      .then(result => { sync.flush(); notify({ type: 'fc2-done', result: { ...result, left: all.length - result.ok - result.missing } }); notify({ type: 'local-tab-vault-live' }); },
+        error => notify({ type: 'fc2-done', error: error instanceof Error ? error.message : String(error) }))
+      .finally(() => unlock('collect'));
+    return { started: true, count: targets.length, left: all.length };
+  } catch (error) { unlock('collect'); throw error; }
+}
 browser.runtime.onMessage.addListener((message,sender) => {
   if (sender.id !== browser.runtime.id || !pages.includes(sender.url)) return undefined;
   const reply = promise => promise.then(result => ({ ok: true, result }), error => ({ ok: false, error: error instanceof Error ? error.message : '작업을 완료하지 못했습니다.' }));
   if (message?.action === 'supjavList') return reply(collector.list());
   if (message?.action === 'supjavStart') return reply(startHere(message.args || {}));
   if (message?.action === 'supjavStop') return reply(Promise.resolve(collector.stop()));
+  if (message?.action === 'fc2Start') return reply(startFc2(message.args || {}));
+  if (message?.action === 'fc2Stop') return reply(Promise.resolve(fc2.stop()));
   // 수집 목록 화면: 서버 보관함 기준(동기화 캐시)의 supjav 항목
   if (message?.action === 'busyState') return reply(Promise.resolve({ busy }));
   if (message?.action === 'syncLog') return reply(Promise.resolve(JSON.parse(localStorage.getItem(LOG_KEY) || '[]').slice(-50).reverse()));
