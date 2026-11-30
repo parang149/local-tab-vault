@@ -438,3 +438,11 @@ test('nyaa record mode: links record-only items by title code, keeps status, add
   const i = items[0];
   assert.deepEqual([i.recordOnly, i.url, i.status, i.supjav.thumb, i.nyaa.downloaded.count], [false, 'https://supjav.com/ja/900.html', 'done', 'https://img.supjav.com/a.jpg', 1]);
 });
+
+test('source filter: FC2DB fetched (incl. not found) vs FC2 code not fetched yet', () => {
+  const base = { url: 'https://x', title: 't', note: '', tags: [], status: 'unread', deletedAt: null, createdAt: 1 };
+  const items = [{ ...base, id: 'a', codeKey: '1234567', fc2: { date: '2026-01-01' } }, { ...base, id: 'b', codeKey: '7654321', fc2: { missing: true } },
+    { ...base, id: 'c', codeKey: '1111111' }, { ...base, id: 'd', codeKey: 'HEYZO1234' }];
+  assert.deepEqual(queryItems(items, { source: 'fc2db' }).items.map(i => i.id).sort(), ['a', 'b']);
+  assert.deepEqual(queryItems(items, { source: 'nofc2db' }).items.map(i => i.id), ['c']);
+});

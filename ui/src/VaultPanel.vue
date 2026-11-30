@@ -277,6 +277,8 @@ async function startCollect() {
   } catch (e) { Object.assign(collect, { status: e instanceof Error ? e.message : String(e), error: true }) }
 }
 // FC2DB 정보 수집(fc2db 탭에서)
+const fc2Open = ref(localStorage.getItem('fc2-settings-open') === '1')
+watch(fc2Open, v => localStorage.setItem('fc2-settings-open', v ? '1' : '0'))
 const fc2s = reactive({ running: false, max: Number(localStorage.getItem('fc2-max')) || 200, status: 'fc2db.net 페이지를 연 탭에서 수집을 누르세요. 사람 인증이 뜨면 그 탭에서 직접 통과하면 이어서 진행합니다.', error: false })
 watch(() => fc2s.max, v => localStorage.setItem('fc2-max', String(v)))
 async function startFc2() {
@@ -411,13 +413,17 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
       </section>
 
       <section v-if="show('supjav')" class="rounded-lg border border-default p-3" aria-label="FC2 정보 수집">
+        <p v-if="wide" class="mb-3 text-sm text-muted">fc2db.net 페이지를 연 탭에서 수집을 누르면 그 탭이 FC2 품번 작품 페이지를 차례로 열어 판매일·수록 시간·모자이크·판매자·출연자를 가져옵니다. 사람 인증이 뜨면 그 탭에서 직접 통과하면 이어서 진행합니다.</p>
         <div class="flex items-center gap-1.5">
-          <strong class="mr-auto">FC2 정보 (fc2db)</strong>
-          <span class="flex items-center gap-1.5 whitespace-nowrap text-sm">최대 <UInputNumber v-model="fc2s.max" size="md" :min="1" :max="5000" class="w-24" aria-label="한 번에 처리할 최대 개수" />개</span>
-          <UButton v-if="fc2s.running" size="md" color="error" icon="i-lucide-circle-stop" @click="stopFc2">중지</UButton>
+          <strong class="mr-auto">FC2 정보 수집</strong>
+          <UButton v-if="fc2s.running" size="md" color="error" icon="i-lucide-circle-stop" title="지금 작품을 마치고 멈춤" @click="stopFc2">중지</UButton>
           <UButton v-else size="md" icon="i-lucide-download" :disabled="!!vaultBusy" :title="vaultBusy ? '다른 작업 중에는 쓸 수 없습니다' : '지금 보고 있는 fc2db 탭에서 FC2 품번 정보 수집 시작'" @click="startFc2">수집</UButton>
+          <UButton v-if="!wide" size="md" color="neutral" variant="ghost" :icon="fc2Open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" :aria-label="fc2Open ? '설정 접기' : '설정 펴기'" :aria-expanded="fc2Open" @click="fc2Open = !fc2Open" />
         </div>
-        <p class="mt-2 text-xs" :class="fc2s.error ? 'text-error' : 'text-muted'" aria-live="polite">{{ fc2s.status }}</p>
+        <div v-show="wide || fc2Open" class="mt-2 flex flex-wrap items-center gap-2">
+          <span class="flex items-center gap-1.5 whitespace-nowrap">최대 <UInputNumber v-model="fc2s.max" size="md" :min="1" :max="5000" class="w-24" aria-label="한 번에 처리할 최대 개수" />개</span>
+        </div>
+        <p v-show="wide || fc2Open || fc2s.running" class="mt-2 text-xs" :class="fc2s.error ? 'text-error' : 'text-muted'" aria-live="polite">{{ fc2s.status }}</p>
       </section>
 
       <p v-if="wide && show('capture')" class="text-sm text-muted">현재 창 또는 모든 일반 창의 열린 탭을 보관함(이 PC)에 저장하고, 저장된 것을 다시 읽어 검증한 뒤 탭을 닫습니다. 서버에는 바로 올라가고, 연결이 끊겨 있으면 연결된 뒤 올라갑니다. 같은 주소는 합칩니다. about: 같은 브라우저 내부 탭, supjav 목록 페이지, 로딩 중인 탭은 저장하지 않습니다.</p>
@@ -440,7 +446,7 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
       <UTabs v-if="gotShown" v-model="got" :items="gotTabs" :content="false" size="sm" class="w-full" aria-label="받음 여부" />
       <div class="flex gap-1.5">
         <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모 검색" class="min-w-0 flex-1" :maxlength="500" />
-        <USelect v-model="source" size="md" :items="[{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }]" class="w-32" aria-label="출처" />
+        <USelect v-model="source" size="md" :items="[{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }]" class="w-32" aria-label="출처" />
         <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
         <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="task(reload)" />
       </div>
