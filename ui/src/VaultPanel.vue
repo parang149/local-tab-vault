@@ -111,6 +111,9 @@ function fc2Rows(f: any): string[][] {
 // FC2 품번이면 fc2db·FC2 작품 페이지 주소
 const fc2Links = (key?: string | null): string[][] => /^\d{6,10}$/.test(key || '') ? [['FC2DB 주소', `https://fc2db.net/work/${key}/`], ['FC2 주소', `https://adult.contents.fc2.com/article/${key}/`]] : []
 const LINK_ROWS = ['nyaa 주소', 'FC2DB 주소', 'FC2 주소']
+// 출연자·판매자 이름을 누르면 전체 탭·출처 전체에서 그 이름으로 검색
+const NAME_ROWS = ['출연자', '판매자']
+function searchFor(name: string) { info.open = false; if (wide) section.value = 'library'; view.value = 'all'; source.value = 'all'; search.value = name }
 const thumbOf = (i: any) => i?.supjav?.thumb || i?.fc2?.thumb || ''
 const detailRows = computed(() => {
   const i = info.item
@@ -448,7 +451,7 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
       <UTabs v-model="view" :items="tabs" :content="false" size="md" class="w-full" />
       <UTabs v-if="gotShown" v-model="got" :items="gotTabs" :content="false" size="sm" class="w-full" aria-label="받음 여부" />
       <div class="flex gap-1.5">
-        <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모 검색" class="min-w-0 flex-1" :maxlength="500" />
+        <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모, 품번, 출연자, 판매자 검색" class="min-w-0 flex-1" :maxlength="500" />
         <USelect v-model="source" size="md" :items="[{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }]" class="w-32" aria-label="출처" />
         <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
         <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="task(reload)" />
@@ -587,7 +590,7 @@ ${item.url}`"
           <img v-if="thumbOf(info.item)" :src="thumbOf(info.item)" alt="" referrerpolicy="no-referrer" class="w-full rounded-md bg-accented object-contain" />
           <a :href="info.item.url" target="_blank" rel="noreferrer noopener" class="break-all text-primary hover:underline">{{ info.item.url }}</a>
           <dl class="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5">
-            <template v-for="r in detailRows" :key="r[0]"><dt class="text-muted">{{ r[0] }}</dt><dd class="break-words whitespace-pre-wrap"><template v-if="LINK_ROWS.includes(r[0])"><a v-for="u in r[1].split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline">{{ u }}</a></template><template v-else>{{ r[1] }}</template></dd></template>
+            <template v-for="r in detailRows" :key="r[0]"><dt class="text-muted">{{ r[0] }}</dt><dd class="break-words whitespace-pre-wrap"><template v-if="LINK_ROWS.includes(r[0])"><a v-for="u in r[1].split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline">{{ u }}</a></template><template v-else-if="NAME_ROWS.includes(r[0])"><button v-for="n in r[1].split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ r[1] }}</template></dd></template>
             <dt class="text-muted">품번</dt>
             <dd class="flex flex-wrap items-center gap-2">
               <span class="font-mono">{{ (info.item as any).code || '(없음)' }}</span>

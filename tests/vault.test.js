@@ -446,3 +446,10 @@ test('source filter: FC2DB fetched (incl. not found) vs FC2 code not fetched yet
   assert.deepEqual(queryItems(items, { source: 'fc2db' }).items.map(i => i.id).sort(), ['a', 'b']);
   assert.deepEqual(queryItems(items, { source: 'nofc2db' }).items.map(i => i.id), ['c']);
 });
+
+test('search matches FC2DB actor and seller names', () => {
+  const base = { url: 'https://x', title: 't', note: '', tags: [], status: 'done', deletedAt: null, createdAt: 1 };
+  const items = [{ ...base, id: 'a', fc2: { seller: { name: 'KING POWER D' }, actors: [{ name: '朝日奈みお' }] } }, { ...base, id: 'b' }];
+  assert.deepEqual(queryItems(items, { search: '朝日奈' }).items.map(i => i.id), ['a']);
+  assert.deepEqual(queryItems(items, { search: 'king power' }).items.map(i => i.id), ['a']);
+});
