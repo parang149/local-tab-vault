@@ -41,7 +41,7 @@ test('fc2 runner: fc2db first, then FC2, then hold', async () => {
   const api = { tabs: {
     onUpdated: { addListener: f => listeners.add(f), removeListener: f => listeners.delete(f) },
     onRemoved: { addListener() {}, removeListener() {} },
-    update: async (id, { url }) => { visited.push(url); cur = url; setTimeout(() => [...listeners].forEach(f => f(id, { status: 'complete' })), 0); },
+    update: async (id, { url }) => { visited.push(url); cur = url; setTimeout(() => [...listeners].forEach(f => f(id, { status: 'complete' }, { url })), 0); },
     executeScript: async () => [pages[cur].length > 1 ? pages[cur].shift() : pages[cur][0]],
   } };
   const saved = {}; let challenged = 0;

@@ -75,8 +75,8 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 // 탭 하나로 차례 수집. targets: [{ id, code }]. save(id, fc2) 는 보관함 저장.
 // 순서: fc2db → 없으면 FC2 → 둘 다 없으면 보류(hold, 일괄 수집에서 제외·항목 재수집만)
 export class Fc2Runner {
-  constructor(api, { parse = html => new DOMParser().parseFromString(html, 'text/html'), delay = () => wait(2000 + Math.random() * 2000), solveTimeout = 180000, poll = 2000 } = {}) {
-    this.api = api; this.parse = parse; this.delay = delay; this.solveTimeout = solveTimeout; this.poll = poll;
+  constructor(api, { parse = html => new DOMParser().parseFromString(html, 'text/html'), delay = () => wait(2000 + Math.random() * 2000), solveTimeout = 180000, unknownTimeout = 20000, poll = 2000 } = {}) {
+    this.api = api; this.parse = parse; this.delay = delay; this.solveTimeout = solveTimeout; this.unknownTimeout = unknownTimeout; this.poll = poll;
     this.running = false; this.stopRequested = false;
   }
   stop() { if (this.running) this.stopRequested = true; return { stopping: this.running }; }
@@ -84,7 +84,8 @@ export class Fc2Runner {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => done(reject, Object.assign(new Error('페이지가 열리지 않았습니다.'), { name: 'TimeoutError' })), 30000);
       const done = (fn, v) => { clearTimeout(timer); this.api.tabs.onUpdated.removeListener(upd); this.api.tabs.onRemoved.removeListener(rem); fn(v); };
-      const upd = (id, ch) => { if (id === tabId && ch.status === 'complete') done(resolve); };
+      // 목표 주소의 로딩 완료만 인정(빈 탭·이전 페이지의 완료 신호 무시)
+      const upd = (id, ch, tab) => { if (id === tabId && ch.status === 'complete' && String(tab?.url || '').startsWith(url)) done(resolve); };
       const rem = id => { if (id === tabId) done(reject, Object.assign(new Error('수집하던 탭이 닫혔습니다.'), { name: 'TabClosed' })); };
       this.api.tabs.onUpdated.addListener(upd); this.api.tabs.onRemoved.addListener(rem);
       this.api.tabs.update(tabId, { url }).catch(e => done(reject, e));
@@ -98,6 +99,8 @@ export class Fc2Runner {
   async page(tabId, url, parser, onChallenge) {
     await this.load(tabId, url);
     let r = await this.read(tabId, parser).catch(() => ({ status: 'unknown' }));
+    // 정체를 모르는 화면(아직 그리는 중 등)은 2초 간격으로 최대 20초 다시 읽음
+    for (const until = Date.now() + this.unknownTimeout; r.status === 'unknown' && Date.now() < until && !this.stopRequested;) { await wait(this.poll); r = await this.read(tabId, parser).catch(() => ({ status: 'unknown' })); }
     if (r.status !== 'challenge') return r;
     onChallenge();
     const until = Date.now() + this.solveTimeout;
