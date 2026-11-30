@@ -287,7 +287,7 @@ async function startCollect() {
 // FC2DB 정보 수집(fc2db 탭에서)
 const fc2Open = ref(localStorage.getItem('fc2-settings-open') === '1')
 watch(fc2Open, v => localStorage.setItem('fc2-settings-open', v ? '1' : '0'))
-const fc2s = reactive({ running: false, max: Number(localStorage.getItem('fc2-max')) || 200, status: 'fc2db.net 페이지를 연 탭에서 수집을 누르세요. 사람 인증이 뜨면 그 탭에서 직접 통과하면 이어서 진행합니다.', error: false })
+const fc2s = reactive({ running: false, max: Number(localStorage.getItem('fc2-max')) || 200, status: '수집을 누르면 새 탭이 열려 차례로 가져옵니다. 사람 인증이 뜨면 그 탭에서 직접 통과하면 이어서 진행합니다.', error: false })
 watch(() => fc2s.max, v => localStorage.setItem('fc2-max', String(v)))
 // 항목 하나 FC2 재수집(새 탭에서 fc2db → FC2 → 보류, 끝나면 탭 닫힘)
 function fc2One(item: Row) { void rpc<{ code: string }>('fc2One', { id: item.id }).then(r => say(`${r.code} FC2 정보를 새 탭에서 가져오는 중… 인증 화면이 뜨면 직접 통과해 주세요.`), e => say(e.message, true)) }
@@ -424,11 +424,11 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
       </section>
 
       <section v-if="show('supjav')" class="rounded-lg border border-default p-3" aria-label="FC2 정보 수집">
-        <p v-if="wide" class="mb-3 text-sm text-muted">fc2db.net 페이지를 연 탭에서 수집을 누르면 그 탭이 FC2 품번 작품 페이지를 차례로 열어 판매일·수록 시간·모자이크·판매자·출연자를 가져옵니다. 사람 인증이 뜨면 그 탭에서 직접 통과하면 이어서 진행합니다.</p>
+        <p v-if="wide" class="mb-3 text-sm text-muted">수집을 누르면 새 탭이 열려 FC2 품번 작품 페이지(fc2db, 없으면 FC2)를 차례로 열고 판매일·수록 시간·모자이크·판매자·출연자를 가져옵니다. 사람 인증이 뜨면 그 탭에서 직접 통과하면 이어서 진행합니다.</p>
         <div class="flex items-center gap-1.5">
           <strong class="mr-auto">FC2 정보 수집</strong>
           <UButton v-if="fc2s.running" size="md" color="error" icon="i-lucide-circle-stop" title="지금 작품을 마치고 멈춤" @click="stopFc2">중지</UButton>
-          <UButton v-else size="md" icon="i-lucide-download" :disabled="!!vaultBusy" :title="vaultBusy ? '다른 작업 중에는 쓸 수 없습니다' : '지금 보고 있는 fc2db 탭에서 FC2 품번 정보 수집 시작'" @click="startFc2">수집</UButton>
+          <UButton v-else size="md" icon="i-lucide-download" :disabled="!!vaultBusy" :title="vaultBusy ? '다른 작업 중에는 쓸 수 없습니다' : '새 탭에서 FC2 품번 정보 수집 시작'" @click="startFc2">수집</UButton>
           <UButton v-if="!wide" size="md" color="neutral" variant="ghost" :icon="fc2Open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" :aria-label="fc2Open ? '설정 접기' : '설정 펴기'" :aria-expanded="fc2Open" @click="fc2Open = !fc2Open" />
         </div>
         <div v-show="wide || fc2Open" class="mt-2 flex flex-wrap items-center gap-2">

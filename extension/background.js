@@ -3,7 +3,7 @@ import { VaultService } from './service.js';
 import { Collector, CollectorDB, currentTabLoader, listPage, postId, POST_META_SCRIPT, parsePostMeta } from './collector.js';
 import { ServerSync } from './sync.js';
 import { FcNyaa } from './fcnyaa.js';
-import { Fc2Runner, FC2_KEY, isFc2dbUrl } from './fc2db.js';
+import { Fc2Runner, FC2_KEY } from './fc2db.js';
 const collector = new Collector(new CollectorDB());
 const fc2 = new Fc2Runner(browser);
 const pages = ['ui/sidebar.html', 'ui/manager.html'].map(p => browser.runtime.getURL(p));
@@ -69,18 +69,18 @@ async function startFc2({ windowId, max }) {
   if (fc2.running) throw new Error('이미 FC2 정보를 수집 중입니다.');
   lock('collect');
   try {
-    const [tab] = await browser.tabs.query(Number.isInteger(windowId) ? { active: true, windowId } : { active: true, lastFocusedWindow: true });
-    if (!tab || tab.incognito || !isFc2dbUrl(tab.url)) throw new Error('fc2db.net 페이지를 연 탭에서 FC2 정보 수집을 누르세요.');
     const { items } = await service.db.snapshot();
     // 정보 없는 FC2 품번만(보류 항목은 제외 → 항목 ⋮ 메뉴 재수집으로만)
     const all = items.filter(i => i.deletedAt === null && FC2_KEY.test(i.codeKey || '') && !i.fc2).sort((a, b) => b.createdAt - a.createdAt);
     if (!all.length) throw new Error('FC2 정보가 없는 FC2 품번 항목이 없습니다.');
     const targets = all.slice(0, Math.max(1, Math.min(5000, Number(max) || 200))).map(i => ({ id: i.id, code: i.codeKey }));
+    // 새 탭(뒤)에서 수집, 끝나거나 중지하면 닫음(인증 시간 초과면 열어 둠)
+    const tab = await browser.tabs.create({ url: 'about:blank', active: false, ...(Number.isInteger(windowId) ? { windowId } : {}) });
     fc2.run({ tabId: tab.id, targets,
       save: (id, data) => service.ready.then(() => service.run(() => service.setFc2({ id, fc2: data }))),
       onProgress: p => notify({ type: 'fc2-progress', ...p, left: all.length - p.done }),
       onChallenge: () => { void browser.tabs.update(tab.id, { active: true }).catch(() => {}); void browser.windows.update(tab.windowId, { focused: true }).catch(() => {}); notify({ type: 'fc2-challenge' }); } })
-      .then(result => { sync.flush(); notify({ type: 'fc2-done', result: { ...result, left: all.length - result.ok - result.fc2 - result.hold } }); notify({ type: 'local-tab-vault-live' }); },
+      .then(result => { if (result.reason !== 'challenge') void browser.tabs.remove(tab.id).catch(() => {}); sync.flush(); notify({ type: 'fc2-done', result: { ...result, left: all.length - result.ok - result.fc2 - result.hold } }); notify({ type: 'local-tab-vault-live' }); },
         error => notify({ type: 'fc2-done', error: error instanceof Error ? error.message : String(error) }))
       .finally(() => unlock('collect'));
     return { started: true, count: targets.length, left: all.length };
