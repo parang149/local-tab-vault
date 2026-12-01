@@ -33,11 +33,14 @@ export function newestCompare(a, b) {
 export const SOURCES = {
   supjav: isSupjav,
   nocode: i => !i.codeKey,
-  download: i => !!i.nyaa?.downloaded?.count,
-  notdownload: i => !i.nyaa?.downloaded?.count,
+  // 받음 = nyaa 다운로드 기록 또는 서버에 파일 있음(FC2 스캔, item.files)
+  download: i => !!i.nyaa?.downloaded?.count || !!i.files?.count,
+  notdownload: i => !i.nyaa?.downloaded?.count && !i.files?.count,
   fc2db: i => !!i.fc2 && !i.fc2.hold,
   nofc2db: i => /^\d{6,10}$/.test(i.codeKey || '') && !i.fc2,
   fc2hold: i => !!i.fc2?.hold,
+  files: i => !!i.files?.count,
+  nofiles: i => !!i.nyaa?.downloaded?.count && !i.files?.count,
 };
 export function queryItems(items, options = {}) {
   const q = String(options.search || '').toLocaleLowerCase();
@@ -46,7 +49,7 @@ export function queryItems(items, options = {}) {
   const shown = () => true;
   for (const i of items) { if (!shown(i)) continue; if (i.deletedAt !== null) counts.trash++; else { counts.total++; counts[i.status]++; } }
   const inSource = (i, src) => !src || src === 'all' || (SOURCES[src] ? SOURCES[src](i) : true);
-  const got = i => !!i.nyaa?.downloaded?.count;
+  const got = SOURCES.download;
   const gotOk = i => options.got === 'download' ? got(i) : options.got === 'notdownload' ? !got(i) : true;
   // 출처를 뺀 조건(휴지통·상태·검색)
   const pre = items.filter(i => (options.trash ? i.deletedAt !== null : i.deletedAt === null) && shown(i) && (!options.status || (options.status==='active' ? i.status!=='done' : i.status === options.status)) && (!q || `${i.title}

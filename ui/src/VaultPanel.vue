@@ -29,7 +29,7 @@ const gotTabs = computed(() => [['all', view.value === 'done' ? '전체 완료' 
 const sort = ref('newest')
 const source = ref('all')
 // 출처 메뉴: 이름 옆에 그 출처를 고르면 나올 개수(상태 탭·받음 여부·검색 반영)
-const SOURCE_LABELS: [string, string][] = [['all', '전체'], ['supjav', 'supjav'], ['nocode', '품번 없음'], ['download', '다운로드'], ['notdownload', '안 받음'], ['fc2db', 'FC2DB 가져옴'], ['nofc2db', 'FC2DB 안 가져옴'], ['fc2hold', 'FC2DB 보류']]
+const SOURCE_LABELS: [string, string][] = [['all', '전체'], ['supjav', 'supjav'], ['nocode', '품번 없음'], ['download', '다운로드'], ['notdownload', '안 받음'], ['fc2db', 'FC2DB 가져옴'], ['nofc2db', 'FC2DB 안 가져옴'], ['fc2hold', 'FC2DB 보류'], ['files', '파일 있음'], ['nofiles', '받았는데 파일 없음']]
 const sourceItems = computed(() => SOURCE_LABELS.map(([value, label]) => { const n = (result.value as any)?.sourceCounts?.[value]; return { value, label, suffix: n == null ? undefined : n.toLocaleString() } }))
 const search = ref('')
 const selecting = ref(false)
@@ -99,6 +99,9 @@ const when = (t: number | null | undefined) => t ? new Date(t).toLocaleString('k
 const isoWhen = (t?: string | null) => t ? new Date(t).toLocaleString('ko-KR', { hour12: false }) : ''
 // nyaa 토렌트 번호(sukebei-123 / nyaa-123) → 토렌트 페이지 주소
 const torrentUrl = (t: string) => { const m = /^(sukebei|nyaa)-(\d+)$/.exec(t); return m ? `https://${m[1] === 'sukebei' ? 'sukebei.' : ''}nyaa.si/view/${m[2]}` : /^\d+$/.test(t) ? `https://nyaa.si/view/${t}` : '' }
+// 서버에 있는 영상 파일(FC2 스캔)
+const gb = (n: number) => n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(2)} GB` : `${(n / 1024 ** 2).toFixed(0)} MB`
+const fileRows = (f: any): string[][] => f?.count ? [['서버 파일', [`${f.count}개 · ${gb(f.size)}`, ...(f.paths || [])].join('\n')]] : []
 function nyaaRows(n: any): string[][] {
   if (!n) return []
   const row = (label: string, s: any) => s?.count ? [label, `${s.count}회 · 마지막 ${isoWhen(s.last)}`] : [label, '']
@@ -124,7 +127,7 @@ const detailRows = computed(() => {
   if (!i) return []
   return [['상태', i.deletedAt !== null ? '휴지통' : STATUS[i.status]], ['수집 날짜', when(i.createdAt)], ['포스트 날짜', i.supjav?.date || ''],
     ['완료 날짜', when(i.completedAt)], ['마지막 확인', when(i.lastViewedAt)], ['휴지통 이동', when(i.deletedAt)], ['태그', i.tags.join(', ')], ['메모', i.note],
-    ['다른 주소', ((i as any).urls || []).filter((u: string) => u !== i.url).join(', ')], ...nyaaRows((i as any).nyaa), ...fc2Rows((i as any).fc2), ...fc2Links((i as any).codeKey)].filter(r => r[1])
+    ['다른 주소', ((i as any).urls || []).filter((u: string) => u !== i.url).join(', ')], ...fileRows((i as any).files), ...nyaaRows((i as any).nyaa), ...fc2Rows((i as any).fc2), ...fc2Links((i as any).codeKey)].filter(r => r[1])
 })
 const gridView = ref(wide && localStorage.getItem('manager-layout') === 'grid')
 watch(gridView, v => localStorage.setItem('manager-layout', v ? 'grid' : 'list'))
