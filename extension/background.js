@@ -24,15 +24,15 @@ function syncLog(entry) {
   console.info('[보관함 동기화]', line);
   try { const all = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); all.push(line); localStorage.setItem(LOG_KEY, JSON.stringify(all.slice(-300))); } catch { /* 기록 실패는 무시 */ }
 }
-// 지금 보고 있는 supjav 일본어 목록 탭에서 바로 수집을 시작한다. 결과는 진행/완료 알림으로 보낸다.
+// supjav 수집: 지금 탭이 글 페이지면 그 글 하나만, 아니면 새 탭에서 목록 수집. 결과는 진행/완료 알림으로 보낸다.
 async function startHere({ windowId, mode, untilDate, maxPages }) {
   if (collector.running) throw new Error('이미 수집 중입니다.');
   lock('collect');
   try {
   const [tab] = await browser.tabs.query(Number.isInteger(windowId) ? { active: true, windowId } : { active: true, lastFocusedWindow: true });
-  const startPage = tab && !tab.incognito ? listPage(tab.url) : null;
+  const startPage = (tab && !tab.incognito ? listPage(tab.url) : null) || 1;
   // 글 페이지에서 누르면 그 글 하나만(이미 뜬 페이지에서 읽음, 추가 요청 없음). 날짜별 번호는 목록 수집 때.
-  if (!startPage && tab && !tab.incognito && postId(tab.url)) {
+  if (tab && !tab.incognito && !listPage(tab.url) && postId(tab.url)) {
     const [raw] = await browser.tabs.executeScript(tab.id, { code: POST_META_SCRIPT });
     const meta = parsePostMeta(raw);
     const title = String(raw?.title || tab.title || '').replace(/\s*[-|]\s*Supjav.*$/i, '').trim();
@@ -44,27 +44,30 @@ async function startHere({ windowId, mode, untilDate, maxPages }) {
     notify({ type: 'supjav-done', result }); notify({ type: 'local-tab-vault-live' });
     return { started: true, single: true, mode };
   }
-  if (!startPage) throw new Error('supjav 일본어 목록(https://supjav.com/ja/category/uncensored-jav)이나 글 페이지를 연 탭에서 수집을 누르세요.');
-  const loader = currentTabLoader(browser, tab.id, { onChallenge: () => notify({ type: 'supjav-challenge' }) });
   const { items } = await service.db.snapshot();
   const known = new Set(items.flatMap(i => { const id = i.supjav?.id || postId(i.url); return id ? [String(id)] : []; }));
   const missing = new Set(items.filter(i => i.deletedAt === null && (!i.supjav?.thumb || !i.supjav?.date)).flatMap(i => { const id = i.supjav?.id || postId(i.url); return id ? [String(id)] : []; }));
   if (mode === 'fill' && !missing.size) throw new Error('썸네일·날짜가 빈 supjav 항목이 없습니다.');
   const recordKeys = new Set(items.filter(i => i.recordOnly && i.deletedAt === null && i.codeKey).map(i => i.codeKey));
   if (mode === 'nyaa' && !recordKeys.size) throw new Error('처리할 nyaa 기록 전용 항목이 없습니다.');
+  // 목록 수집은 뒤에 새 탭(같은 창)을 열어 진행, 끝나거나 중지하면 닫음(Cloudflare 확인 시간 초과면 열어 둠). 지금 탭이 목록이면 그 쪽부터, 아니면 1쪽부터
+  const work = await browser.tabs.create({ url: 'about:blank', active: false, ...(Number.isInteger(windowId) ? { windowId } : {}) });
+  const closeWork = () => void browser.tabs.remove(work.id).catch(() => {});
+  const loader = currentTabLoader(browser, work.id, { onChallenge: () => { void browser.tabs.update(work.id, { active: true }).catch(() => {}); void browser.windows.update(work.windowId, { focused: true }).catch(() => {}); notify({ type: 'supjav-challenge' }); } });
   collector.collect({ loader, startPage, mode, untilDate, maxPages, known, missing: mode === 'fill' ? missing : null, recordKeys: mode === 'nyaa' ? recordKeys : null, onProgress: p => notify({ type: 'supjav-progress', ...p }) })
     .then(async ({ posts, ...result }) => {
       try { result.vault = await service.ready.then(() => service.run(() => service.addCollected({ posts, onlyRecords: mode === 'nyaa' }))); }
       catch (error) { result.vaultError = error instanceof Error ? error.message : String(error); }
       await collector.db.put([], { id: 'last-run', ...result }).catch(() => {});
       sync.flush();
+      if (result.reason !== 'challenge') closeWork();
       notify({ type: 'supjav-done', result }); notify({ type: 'local-tab-vault-live' });
-    }, error => notify({ type: 'supjav-done', error: error instanceof Error ? error.message : String(error) }))
+    }, error => { closeWork(); notify({ type: 'supjav-done', error: error instanceof Error ? error.message : String(error) }); })
     .finally(() => unlock('collect'));
   return { started: true, startPage, mode };
   } catch (error) { unlock('collect'); throw error; }
 }
-// FC2DB 정보 수집: fc2db 탭에서 시작, 그 탭이 work/{품번}/ 을 차례로 연다(fc2db-plan.md)
+// FC2DB 정보 수집: 새 탭에서 work/{품번}/ 을 차례로 연다(fc2db-plan.md)
 async function startFc2({ windowId, max }) {
   if (fc2.running) throw new Error('이미 FC2 정보를 수집 중입니다.');
   lock('collect');

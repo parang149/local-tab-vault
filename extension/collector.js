@@ -1,6 +1,6 @@
 import { extractCode, codeKey } from './code.js';
 // supjav 일본어 목록 페이지에서 게시물 URL·제목·썸네일 URL·게시 날짜만 수집한다.
-// 사용자가 연 목록 탭에서 그대로 쪽을 넘기며 읽는다. 게시물 페이지에는 들어가지 않는다.
+// 수집 버튼이 연 새 탭에서 쪽을 넘기며 읽는다. 게시물 페이지에는 들어가지 않는다.
 export const LIST_URL = 'https://supjav.com/ja/category/uncensored-jav';
 export const MAX_PAGES = 100;
 export const MAX_DATE_PAGES = 200;
@@ -88,13 +88,14 @@ export class CollectorDB {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const named = (name, message) => Object.assign(new Error(message), { name });
 
-// 사용자가 연 탭 하나에서 쪽을 넘기며 읽는다. 새 탭은 열지 않고, 끝나도 마지막 쪽에 그대로 둔다.
+// 탭 하나에서 쪽을 넘기며 읽는다(수집 버튼이 연 새 탭, 끝나면 background가 닫음).
 export function currentTabLoader(api, tabId, { loadTimeout = 30000, solveTimeout = 180000, poll = 1000, onChallenge = () => {} } = {}) {
   let expected = null;
-  function complete(ms) {
+  // url 이 있으면 그 주소의 로딩 완료만 인정(새 탭 about:blank 등의 완료 신호 무시)
+  function complete(ms, url = null) {
     return new Promise((resolve, reject) => {
       const done = (fn, v) => { clearTimeout(timer); api.tabs.onUpdated.removeListener(updated); api.tabs.onRemoved.removeListener(removed); fn(v); };
-      const updated = (id, change) => { if (id === tabId && change.status === 'complete') done(resolve); };
+      const updated = (id, change, tab) => { if (id === tabId && change.status === 'complete' && (!url || !tab?.url || clean(tab.url) === url)) done(resolve); };
       const removed = id => { if (id === tabId) done(reject, named('TabClosed', '수집하던 탭이 닫혔습니다.')); };
       const timer = setTimeout(() => done(reject, named('TimeoutError', '페이지가 열리지 않습니다.')), ms);
       api.tabs.onUpdated.addListener(updated); api.tabs.onRemoved.addListener(removed);
@@ -111,7 +112,7 @@ export function currentTabLoader(api, tabId, { loadTimeout = 30000, solveTimeout
     async load(url, { onStage = () => {} } = {}) {
       const tab = await current();
       if (expected && clean(tab.url) !== expected) throw named('TabMoved', '수집 중에 탭이 다른 페이지로 이동했습니다.');
-      if (clean(tab.url) !== url) { const loaded = complete(loadTimeout); await api.tabs.update(tabId, { url }); await loaded; }
+      if (clean(tab.url) !== url) { const loaded = complete(loadTimeout, url); await api.tabs.update(tabId, { url }); await loaded; }
       else if (tab.status !== 'complete') await complete(loadTimeout);
       onStage('response', null);
       let page = await read();

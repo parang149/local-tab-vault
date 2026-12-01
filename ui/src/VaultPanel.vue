@@ -284,7 +284,7 @@ async function startCollect() {
     if (!r.single) Object.assign(collect, { running: true, status: `${r.startPage}쪽부터 수집을 시작합니다.`, error: false })
   } catch (e) { Object.assign(collect, { status: e instanceof Error ? e.message : String(e), error: true }) }
 }
-// FC2DB 정보 수집(fc2db 탭에서)
+// FC2DB 정보 수집(새 탭에서)
 const fc2Open = ref(localStorage.getItem('fc2-settings-open') === '1')
 watch(fc2Open, v => localStorage.setItem('fc2-settings-open', v ? '1' : '0'))
 const fc2s = reactive({ running: false, max: Number(localStorage.getItem('fc2-max')) || 200, status: '수집을 누르면 새 탭이 열려 차례로 가져옵니다. 사람 인증이 뜨면 그 탭에서 직접 통과하면 이어서 진행합니다.', error: false })
@@ -407,11 +407,11 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
       <UTabs v-if="wide" v-model="section" :items="SECTIONS" :content="false" class="w-full" />
 
       <section v-if="show('supjav')" class="rounded-lg border border-default p-3" aria-label="supjav 수집">
-        <p v-if="wide" class="mb-3 text-sm text-muted">supjav 일본어 목록(https://supjav.com/ja/category/uncensored-jav)을 연 탭에서 사이드패널의 수집을 누르면 그 탭이 쪽을 넘기며 수집합니다. 범위는 여기서도 바꿀 수 있습니다.</p>
+        <p v-if="wide" class="mb-3 text-sm text-muted">수집을 누르면 새 탭이 열려 supjav 일본어 목록을 쪽을 넘기며 수집하고, 끝나면 닫힙니다(지금 탭이 목록이면 그 쪽부터, 글 페이지면 그 글 하나만). 범위는 여기서도 바꿀 수 있습니다.</p>
         <div class="flex items-center gap-1.5">
           <strong class="mr-auto">supjav 수집</strong>
           <UButton v-if="collect.running" size="md" color="error" icon="i-lucide-circle-stop" title="지금 쪽을 마치고 멈춤" @click="stopCollect">중지</UButton>
-          <UButton v-else size="md" icon="i-lucide-download" :disabled="vaultBusy === 'capture'" :title="vaultBusy === 'capture' ? '탭 정리 중에는 쓸 수 없습니다' : '지금 보고 있는 supjav 일본어 목록 탭에서 수집 시작'" @click="startCollect">수집</UButton>
+          <UButton v-else size="md" icon="i-lucide-download" :disabled="vaultBusy === 'capture'" :title="vaultBusy === 'capture' ? '탭 정리 중에는 쓸 수 없습니다' : '새 탭에서 supjav 목록 수집 시작(글 페이지면 그 글 하나만)'" @click="startCollect">수집</UButton>
           <UButton v-if="!wide" size="md" color="neutral" variant="ghost" :icon="settingsOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" :aria-label="settingsOpen ? '설정 접기' : '설정 펴기'" :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen" />
         </div>
         <div v-show="wide || settingsOpen" class="mt-2 flex flex-wrap items-center gap-2">
