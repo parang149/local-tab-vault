@@ -57,13 +57,16 @@ export const codeKey = code => (code ? String(code).toUpperCase().replaceAll('-'
 // 항목에 code·codeKey를 채운다 (직접 입력한 codeManual이 있으면 그것을 우선). 바뀌었으면 true.
 export function applyCode(item) {
   if (!item || typeof item !== 'object') return false;
+  // 탭 잠자기 확장이 제목 앞에 붙이는 💤 떼기
+  let slept = false;
+  if (typeof item.title === 'string' && /^\s*\u{1F4A4}/u.test(item.title)) { item.title = item.title.replace(/^[\s\u{1F4A4}]+/u, ''); slept = true; }
   // 기록 전용(nyaa에서만 접한 품번)은 제목이 품번 그대로라 다시 계산하지 않고 서버가 준 품번 유지
-  if (item.recordOnly && item.codeKey) return false;
+  if (item.recordOnly && item.codeKey) return slept;
   const manual = typeof item.codeManual === 'string' && item.codeManual.trim() ? item.codeManual.trim() : null;
   // 일반 품번(ABC-123)은 엉뚱한 페이지끼리 합쳐지지 않게 supjav 항목만
   const code = manual || extractCode(item.title, { general: /supjav\.com/.test(item.url || '') });
   const key = codeKey(code);
-  if (item.code === code && item.codeKey === key) return false;
+  if (item.code === code && item.codeKey === key) return slept;
   item.code = code; item.codeKey = key;
   return true;
 }
