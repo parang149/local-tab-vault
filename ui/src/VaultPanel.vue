@@ -120,6 +120,13 @@ function nyaaRows(n: any): string[][] {
   return [row('nyaa 열람', n.viewed), row('nyaa 검색', n.searched), row('nyaa 다운로드', d), ['저장 경로', [d?.slot, d?.savepath].filter(Boolean).join(' · ')], ['nyaa 주소', (d?.torrents || []).map(torrentUrl).filter(Boolean).join('\n')]]
 }
 // FC2DB 정보(판매일·수록 시간·모자이크·판매자·출연자)
+// MetaTube 작품 정보(서버가 FC2 외 품번에 채움, hitomi-web docs/av-meta-plan.md)
+function metaRows(m: any): string[][] {
+  if (!m) return []
+  if (m.missing) return [['작품 정보', '찾지 못함']]
+  if (m.error) return [['작품 정보', `가져오기 실패: ${m.error}`]]
+  return [['레이블', m.label || ''], ['시리즈', m.series || ''], ['판매일', m.date || ''], ['수록 시간', m.duration || ''], ['출연자', (m.actors || []).join(', ')], ['작품 태그', (m.genres || []).join(', ')], ['정보 출처', m.provider ? `${m.provider} (MetaTube)` : '']]
+}
 function fc2Rows(f: any): string[][] {
   if (!f) return []
   if (f.hold) return [['FC2DB', '보류 (fc2db·FC2 모두 없음, ⋮ 메뉴 FC2 재수집으로만 다시 확인)']]
@@ -138,7 +145,7 @@ const detailRows = computed(() => {
   if (!i) return []
   return [['상태', i.deletedAt !== null ? '휴지통' : STATUS[i.status]], ['수집 날짜', when(i.createdAt)], ['포스트 날짜', i.supjav?.date || ''],
     ['완료 날짜', when(i.completedAt)], ['마지막 확인', when(i.lastViewedAt)], ['휴지통 이동', when(i.deletedAt)], ['태그', i.tags.join(', ')], ['메모', i.note],
-    ['다른 주소', ((i as any).urls || []).filter((u: string) => u !== i.url).join(', ')], ...fileRows((i as any).files), ...nyaaRows((i as any).nyaa), ...fc2Rows((i as any).fc2), ...fc2Links((i as any).codeKey)].filter(r => r[1])
+    ['다른 주소', ((i as any).urls || []).filter((u: string) => u !== i.url).join(', ')], ...fileRows((i as any).files), ...nyaaRows((i as any).nyaa), ...fc2Rows((i as any).fc2), ...metaRows((i as any).meta), ...fc2Links((i as any).codeKey)].filter(r => r[1])
 })
 const gridView = ref(wide && localStorage.getItem('manager-layout') === 'grid')
 watch(gridView, v => localStorage.setItem('manager-layout', v ? 'grid' : 'list'))
