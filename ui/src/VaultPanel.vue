@@ -28,6 +28,9 @@ const gotShown = computed(() => view.value === 'done' || view.value === 'all')
 const gotTabs = computed(() => [['all', view.value === 'done' ? '전체 완료' : '전체'], ['download', '다운로드'], ['notdownload', '다운로드 안 함']].map(([value, label]) => ({ value, label: (result.value as any)?.gotCounts ? `${label} ${(result.value as any).gotCounts[value]}` : label })))
 const sort = ref('newest')
 const source = ref('all')
+// 출처 메뉴: 이름 옆에 그 출처를 고르면 나올 개수(상태 탭·받음 여부·검색 반영)
+const SOURCE_LABELS: [string, string][] = [['all', '전체'], ['supjav', 'supjav'], ['nocode', '품번 없음'], ['download', '다운로드'], ['notdownload', '안 받음'], ['fc2db', 'FC2DB 가져옴'], ['nofc2db', 'FC2DB 안 가져옴'], ['fc2hold', 'FC2DB 보류']]
+const sourceItems = computed(() => SOURCE_LABELS.map(([value, label]) => { const n = (result.value as any)?.sourceCounts?.[value]; return { value, label, suffix: n == null ? undefined : n.toLocaleString() } }))
 const search = ref('')
 const selecting = ref(false)
 const selected = ref(new Set<string>())
@@ -457,13 +460,16 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
       <UTabs v-if="gotShown" v-model="got" :items="gotTabs" :content="false" size="sm" class="w-full" aria-label="받음 여부" />
       <div class="flex gap-1.5">
         <UInput v-model="search" size="md" icon="i-lucide-search" placeholder="제목, URL, 메모, 품번, 출연자, 판매자 검색" class="min-w-0 flex-1" :maxlength="500" />
-        <USelect v-model="source" size="md" :items="[{ label: '전체', value: 'all' }, { label: 'supjav', value: 'supjav' }, { label: '품번 없음', value: 'nocode' }, { label: '다운로드', value: 'download' }, { label: '안 받음', value: 'notdownload' }, { label: 'FC2DB 가져옴', value: 'fc2db' }, { label: 'FC2DB 안 가져옴', value: 'nofc2db' }, { label: 'FC2DB 보류', value: 'fc2hold' }]" class="w-32" aria-label="출처" />
+        <USelect v-model="source" size="md" :items="sourceItems" class="w-32" aria-label="출처">
+          <template #item-trailing="{ item }"><span v-if="(item as any).suffix" class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+        </USelect>
         <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
         <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="task(reload)" />
       </div>
 
       <div class="flex flex-wrap items-center gap-1.5">
         <UButton size="sm" color="neutral" :variant="selecting ? 'solid' : 'soft'" icon="i-lucide-list-checks" @click="selecting = !selecting; selected = new Set()">{{ selecting ? `${selected.size}개 선택` : '선택' }}</UButton>
+        <span v-if="result && !selecting" class="text-sm text-muted">{{ result.total.toLocaleString() }}개</span>
         <template v-if="selecting">
           <UCheckbox v-model="allOnPage" label="이 쪽 전체" />
           <template v-if="view !== 'trash'">

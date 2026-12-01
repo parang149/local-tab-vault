@@ -29,24 +29,47 @@ export function newestCompare(a, b) {
   }
   return b.createdAt - a.createdAt || b.id.localeCompare(a.id);
 }
+// 출처 필터(확장·WEBUI TapsPane 같은 규칙)
+export const SOURCES = {
+  supjav: isSupjav,
+  nocode: i => !i.codeKey,
+  download: i => !!i.nyaa?.downloaded?.count,
+  notdownload: i => !i.nyaa?.downloaded?.count,
+  fc2db: i => !!i.fc2 && !i.fc2.hold,
+  nofc2db: i => /^\d{6,10}$/.test(i.codeKey || '') && !i.fc2,
+  fc2hold: i => !!i.fc2?.hold,
+};
 export function queryItems(items, options = {}) {
   const q = String(options.search || '').toLocaleLowerCase();
   const counts = { total: 0, unread: 0, reviewing: 0, done: 0, trash: 0 };
   // 기록 전용(nyaa에서만 접한 품번)도 목록·개수에 포함(완료 상태, 서버 0.6.1부터 처음부터 완료)
   const shown = () => true;
   for (const i of items) { if (!shown(i)) continue; if (i.deletedAt !== null) counts.trash++; else { counts.total++; counts[i.status]++; } }
-  const base = items.filter(i => (options.trash ? i.deletedAt !== null : i.deletedAt === null) && (options.source !== 'supjav' || isSupjav(i)) && (options.source !== 'nocode' || !i.codeKey) && shown(i) && (options.source !== 'download' || !!i.nyaa?.downloaded?.count) && (options.source !== 'notdownload' || !i.nyaa?.downloaded?.count) && (options.source !== 'fc2db' || (!!i.fc2 && !i.fc2.hold)) && (options.source !== 'fc2hold' || !!i.fc2?.hold) && (options.source !== 'nofc2db' || (/^\d{6,10}$/.test(i.codeKey || '') && !i.fc2)) && (!options.status || (options.status==='active' ? i.status!=='done' : i.status === options.status)) && (!q || `${i.title}\n${i.url}\n${i.note}\n${i.tags.join(' ')}\n${i.code || ''}\n${i.fc2?.seller?.name || ''}\n${(i.fc2?.actors || []).map(x => x.name).join(' ')}
+  const inSource = (i, src) => !src || src === 'all' || (SOURCES[src] ? SOURCES[src](i) : true);
+  const got = i => !!i.nyaa?.downloaded?.count;
+  const gotOk = i => options.got === 'download' ? got(i) : options.got === 'notdownload' ? !got(i) : true;
+  // 출처를 뺀 조건(휴지통·상태·검색)
+  const pre = items.filter(i => (options.trash ? i.deletedAt !== null : i.deletedAt === null) && shown(i) && (!options.status || (options.status==='active' ? i.status!=='done' : i.status === options.status)) && (!q || `${i.title}
+${i.url}
+${i.note}
+${i.tags.join(' ')}
+${i.code || ''}
+${i.fc2?.seller?.name || ''}
+${(i.fc2?.actors || []).map(x => x.name).join(' ')}
 ${(i.fc2?.makerCodes || []).map(x => x.code).join(' ')}
 ${(i.fc2?.tags || []).join(' ')}`.toLocaleLowerCase().includes(q)));
+  const base = pre.filter(i => inSource(i, options.source));
   // 받음 여부(완료·전체 탭의 작은 선택): got = 'download' | 'notdownload'
-  const got = i => !!i.nyaa?.downloaded?.count;
   const gotCounts = { all: base.length, download: base.filter(got).length, notdownload: base.filter(i => !got(i)).length };
-  const filtered = base.filter(i => options.got === 'download' ? got(i) : options.got === 'notdownload' ? !got(i) : true);
+  // 출처 메뉴 개수: 그 출처를 고르면 나올 개수(상태 탭·받음 여부·검색 반영)
+  const preGot = pre.filter(gotOk);
+  const sourceCounts = Object.fromEntries(['all', ...Object.keys(SOURCES)].map(k => [k, preGot.filter(i => inSource(i, k)).length]));
+  const filtered = base.filter(gotOk);
   const compare = options.sort === 'domain' ? (a,b) => domain(a.url).localeCompare(domain(b.url), 'ko') : options.sort === 'title' ? (a,b) => a.title.localeCompare(b.title, 'ko') : options.sort === 'recent' ? (a,b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0) : options.sort === 'newest' ? newestCompare : (a,b) => a.createdAt - b.createdAt;
   filtered.sort((a,b) => compare(a,b) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const page = Math.max(1, Math.min(pages, Number(options.page) || 1));
-  return { counts, gotCounts, total: filtered.length, page, pages, items: filtered.slice((page-1)*PAGE_SIZE, page*PAGE_SIZE) };
+  return { counts, gotCounts, sourceCounts, total: filtered.length, page, pages, items: filtered.slice((page-1)*PAGE_SIZE, page*PAGE_SIZE) };
 }
 export function validateBackup(data) {
   check(data && data.format === 'local-tab-vault' && [1,2,3].includes(data.version) && Array.isArray(data.items) && Array.isArray(data.jobs) && Array.isArray(data.checkpoints) && (data.settings === undefined || (Array.isArray(data.settings) && data.settings.every(s => s && typeof s.id === 'string'))), '지원하지 않는 백업 형식입니다.');

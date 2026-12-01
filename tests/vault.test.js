@@ -445,6 +445,8 @@ test('source filter: FC2DB fetched (incl. not found) vs FC2 code not fetched yet
     { ...base, id: 'c', codeKey: '1111111' }, { ...base, id: 'd', codeKey: 'HEYZO1234' }];
   assert.deepEqual(queryItems(items, { source: 'fc2db' }).items.map(i => i.id).sort(), ['a', 'b']);
   assert.deepEqual(queryItems(items, { source: 'nofc2db' }).items.map(i => i.id), ['c']);
+  const sc = queryItems(items, { source: 'fc2db' }).sourceCounts;
+  assert.deepEqual([sc.all, sc.fc2db, sc.nofc2db, sc.fc2hold, sc.nocode], [4, 2, 1, 0, 0]);
 });
 
 test('search matches FC2DB actor and seller names', () => {
