@@ -389,12 +389,9 @@ export class VaultService {
     const item = items.find(i => i.id === id);
     if (!item || item.deletedAt !== null) return { saved: false };
     item.fc2 = fc2; item.updatedAt = Date.now();
-    // 항목 제목이 비었거나 품번뿐이면 FC2 제목으로(기록 전용 항목 등). 품번은 그대로 유지
+    // 항목 제목이 비었거나 품번뿐이거나 품번 없이 FC2 제목만이면 'FC2PPV 번호 제목'(supjav 탭과 같은 모양)
     const t = String(item.title || '').trim();
-    if (fc2?.title && (!t || t === item.code || t === item.codeKey)) {
-      if (!item.recordOnly && item.code && !item.codeManual) item.codeManual = item.code;
-      item.title = fc2.title;
-    }
+    if (fc2?.title && /^\d{6,10}$/.test(item.codeKey || '') && (!t || t === item.code || t === item.codeKey || t === fc2.title)) item.title = `FC2PPV ${item.codeKey} ${fc2.title}`;
     await this.db.commit({ items: [item] });
     return { saved: true };
   }

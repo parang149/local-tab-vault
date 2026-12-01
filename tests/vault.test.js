@@ -465,6 +465,6 @@ test('setFc2: 제목이 품번뿐이면 FC2 제목으로, 다른 제목은 유�
   await f.service.setFc2({ id: 'b', fc2: { title: '다른 제목' } });
   const { items } = await f.db.snapshot();
   const a = items.find(i => i.id === 'code:4975150'), b = items.find(i => i.id === 'b');
-  assert.deepEqual([a.title, a.codeKey], ['※これは出会って（れんれん）', '4975150']);
+  assert.deepEqual([a.title, a.codeKey], ['FC2PPV 4975150 ※これは出会って（れんれん）', '4975150']);
   assert.equal(b.title, 'FC2PPV 1234567 원래 제목');
 });
