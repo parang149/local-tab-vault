@@ -11,7 +11,7 @@ const LOG_MAX = 50;
 
 import { extractCode } from './code.js';
 // 품번 추출: code.js(AHK 규칙, 제목만)와 같은 함수.
-export const extractQuery = title => extractCode(title);
+export const extractQuery = (title, url = '') => extractCode(title, { general: /supjav\.com/.test(url) });
 export const isSupjav = url => { try { const h = new URL(url).hostname; return h === 'supjav.com' || h.endsWith('.supjav.com'); } catch { return false; } };
 
 // 탭의 모든 프레임(플레이어 iframe 포함)에 넣는 영상 제어 코드. 숨긴 탭에서는 재생하지 않는다(유저스크립트와 같음).
@@ -98,7 +98,7 @@ export class FcNyaa {
     try {
       if (cmd.type === 'extract') {
         const tab = await this.activeTab();
-        const query = extractQuery(tab.title);
+        const query = extractQuery(tab.title, tab.url);
         if (query && cmd.pause) await this.media('pause', [tab]);
         this.note(query ? `추출 ${query}${cmd.slot ? ` (슬롯 ${cmd.slot})` : ''}` : `품번 없음: ${tab.title || tab.url}`, !!query);
         await this.post('/extracted', { id, query, title: tab.title || '', url: tab.url || '', tabId: tab.id });
@@ -134,7 +134,7 @@ export class FcNyaa {
   async onTabUpdated(tabId, change, tab) {
     if (!this.settings.enabled || change.status !== 'complete' || !tab || tab.incognito || !isSupjav(tab.url)) return null;
     if (this.viewed.get(tabId) === tab.url) return null;
-    const query = extractQuery(tab.title);
+    const query = extractQuery(tab.title, tab.url);
     if (!query) return null;
     this.viewed.set(tabId, tab.url);
     try { await this.post('/viewed', { query, source: 'supjav' }); this.note(`열람 기록 ${query}`); }

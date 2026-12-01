@@ -1,4 +1,4 @@
-import { extractCode, codeKey } from './code.js';
+import { extractCode, codeKey, applyCode } from './code.js';
 import { STATUSES, check, source, sourceKey, sameTab, newItem, queryItems, validateBackup, restricted, newestCompare } from './model.js';
 import { POST_META_SCRIPT, parsePostMeta, fillSupjav, applyListPost, postId } from './collector.js';
 
@@ -59,6 +59,16 @@ export class VaultService {
     const { items } = await this.db.snapshot();
     const todo = items.filter(i => !Object.hasOwn(i, 'codeKey'));
     if (todo.length) await this.db.commit({ items: todo });
+    // 품번 규칙 2판(docs/av-meta-plan.md: 구분자·자릿수 통일, caribPR·Tokyo-Hot·supjav 일반 품번): 한 번 다시 계산, 바뀐 항목만 저장(연동 중이면 서버로)
+    const store0 = globalThis.localStorage;
+    let recoded = 0;
+    if (store0 && store0.getItem('code-rule-v2') !== '1') {
+      const { items: all } = await this.db.snapshot();
+      const changed = all.filter(i => { const c = { ...i }; return applyCode(c) && (c.code !== i.code || c.codeKey !== i.codeKey); });
+      if (changed.length) await this.db.commit({ items: changed });
+      recoded = changed.length;
+      store0.setItem('code-rule-v2', '1');
+    }
     // 서버 연동 중이면 품번 칸을 서버에 한 번 맞춘다 (예전 버전은 연동 준비 전에 채워서 대기열에 안 들어갔음)
     let queued = 0;
     const store = globalThis.localStorage;
@@ -68,7 +78,7 @@ export class VaultService {
       await this.db.queuePatches(list); queued = list.length;
       store.setItem('code-sync-v1', '1');
     }
-    return { filled: todo.length, queued };
+    return { filled: todo.length, queued, recoded };
   }
   async autoSyncState() { await this.ready; return {enabled:this.syncEnabled,mode:this.workMode}; }
   async themeState() { const {settings}=await this.db.snapshot(); return {settings:settings.find(s=>s.id==='theme')?.theme || 'system'}; }

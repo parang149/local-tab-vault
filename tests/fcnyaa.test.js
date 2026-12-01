@@ -9,7 +9,7 @@ test('품번 추출: AHK·유저스크립트와 같은 규칙', () => {
   assert.equal(extractQuery('カリビアンコム 112624-123'), '112624-123-CARIB');
   assert.equal(extractQuery('pacopacomama 112624_123'), '112624_123-PACO');
   assert.equal(extractQuery('HEYZO 3456 title'), 'HEYZO 3456');
-  assert.equal(extractQuery('heyzo-3456'), null); // 공백 필요 (AHK와 같음)
+  assert.equal(extractQuery('heyzo-3456'), 'HEYZO 3456'); // 품번 규칙 2판: 구분자 상관없음
   assert.equal(extractQuery('FC2-PPV-4834815 제목'), '4834815');
   assert.equal(extractQuery('FC2 12345678901'), null); // 11자리는 아님
   assert.equal(extractQuery('그냥 제목 1234567'), null); // fc2 단어 없으면 숫자만으로는 안 뽑음
