@@ -468,3 +468,14 @@ test('setFc2: 제목이 품번뿐이면 FC2 제목으로, 다른 제목은 유�
   assert.deepEqual([a.title, a.codeKey], ['FC2PPV 4975150 ※これは出会って（れんれん）', '4975150']);
   assert.equal(b.title, 'FC2PPV 1234567 원래 제목');
 });
+
+test('편집: 항목 칸 바꾸기, 직접 고친 FC2 칸은 재수집해도 유지', async () => {
+  const f = fixture(1); await f.service.ready;
+  const now = Date.now();
+  await f.db.commit({ items: [{ id: 'e', url: '', urls: [], title: 'FC2PPV 7654321 x', status: 'unread', note: '', tags: [], createdAt: now, updatedAt: now, lastViewedAt: null, completedAt: null, deletedAt: null, warning: false, sources: [] }] });
+  await f.service.mutate({ ids: ['e'], action: 'item', fields: { status: 'done', note: 'n', tags: ['a', 'a'], fc2: { title: '고친 제목', seller: { name: 'S', id: null }, edited: ['title', 'seller'] } } });
+  await f.service.setFc2({ id: 'e', fc2: { title: '수집 제목', seller: { name: 'T', id: '1' }, tags: ['t'] } });
+  const e = (await f.db.snapshot()).items.find(i => i.id === 'e');
+  assert.deepEqual([e.status, !!e.completedAt, e.note, e.tags, e.fc2.title, e.fc2.seller.name, e.fc2.tags, e.codeKey], ['done', true, 'n', ['a'], '고친 제목', 'S', ['t'], '7654321']);
+  await assert.rejects(f.service.mutate({ ids: ['e'], action: 'item', fields: { status: 'x' } }), /상태/);
+});

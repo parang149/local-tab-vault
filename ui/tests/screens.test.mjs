@@ -25,8 +25,11 @@ async function compile(rel) {
   const file = new URL(rel, SRC)
   const { descriptor } = parse(await readFile(file, 'utf8'))
   let code = ts.transpileModule(compileScript(descriptor, { id: rel, inlineTemplate: true }).content, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText
+  // 하위 .vue 부품도 먼저 컴파일(예: ItemEditor.vue)
+  for (const [, p] of code.matchAll(/from '\.\/([^']+\.vue)'/g)) await compile(p)
   code = code.replace(/from '(\.[^']+)'/g, (_, p) => {
     if (p.endsWith('rpc')) return `from '${new URL('rpc.mjs', OUT).href}'`
+    if (p.endsWith('.vue')) return `from '${new URL(p.slice(2).replace(/\//g, '_') + '.mjs', OUT).href}'`
     return `from '${new URL(p, file).href}'`
   })
   const out = new URL(rel.replace(/\//g, '_') + '.mjs', OUT)

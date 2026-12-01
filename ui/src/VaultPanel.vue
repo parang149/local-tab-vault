@@ -3,6 +3,7 @@
 // 옛 sidebar.html·manager.html + manager.js와 같은 기능을 Nuxt UI로 다시 만든 것.
 // 보관·닫기 안전 규칙은 백그라운드(service.js)에 있고, 화면은 같은 메시지만 보낸다.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import ItemEditor from './ItemEditor.vue'
 import { changes, ext, rpc, type SyncInfo, type VaultItem } from './rpc'
 // @ts-ignore 확장 쪽 공용 JS
 import { describeRun, describeProgress } from '../../extension/supjav-text.js'
@@ -93,6 +94,16 @@ const info = reactive<{ open: boolean; item: Row | null }>({ open: false, item: 
 const codeInput = ref('')
 const showDetail = (item: Row) => { codeInput.value = (item as any).codeManual || ''; Object.assign(info, { open: true, item }) }
 // 품번 직접 입력: 비우면 제목에서 자동 계산 (code.js 규칙)
+const editorOpen = ref(false)
+const editorBusy = ref(false)
+// 편집 창 저장(docs/edit-plan.md): 로컬 저장 → 동기화로 서버 반영
+const saveItem = async (fields: Record<string, any>) => {
+  const i = info.item; if (!i) return
+  if (!Object.keys(fields).length) { editorOpen.value = false; return }
+  if ('codeManual' in fields && !(await confirmBox({ title: '품번 변경', description: '같은 품번 항목이 있으면 하나로 합쳐집니다. 저장할까요?', confirm: '저장' }))) return
+  editorBusy.value = true
+  void rpc('mutate', { ids: [i.id], action: 'item', fields }).then(() => { say('저장했습니다.'); editorOpen.value = false; info.open = false; refreshSoon() }, e => say(e.message, true)).finally(() => { editorBusy.value = false })
+}
 const saveCode = () => { const i = info.item; if (!i) return; void rpc('mutate', { ids: [i.id], action: 'code', note: codeInput.value }).then(() => { say(codeInput.value.trim() ? '품번을 직접 지정했습니다.' : '품번을 자동 계산으로 되돌렸습니다.'); info.open = false; refreshSoon() }, e => say(e.message, true)) }
 const when = (t: number | null | undefined) => t ? new Date(t).toLocaleString('ko-KR', { hour12: false }) : ''
 // nyaa 기록 요약(서버가 계산): 열람·검색·다운로드 횟수와 마지막 시각, 저장 경로
@@ -608,13 +619,13 @@ ${item.url}`"
             <dt class="text-muted">품번</dt>
             <dd class="flex flex-wrap items-center gap-2">
               <span class="font-mono">{{ (info.item as any).code || '(없음)' }}</span>
-              <UInput v-model="codeInput" size="xs" class="w-40" placeholder="직접 입력 (비우면 자동)" aria-label="품번 직접 입력" />
-              <UButton size="xs" color="neutral" variant="soft" @click="saveCode">적용</UButton>
+              <UButton size="xs" icon="i-lucide-pencil" variant="soft" @click="editorOpen = true">편집</UButton>
             </dd>
           </dl>
         </div>
       </template>
     </UModal>
+    <ItemEditor v-model:open="editorOpen" :item="info.item as any" :busy="editorBusy" @save="saveItem" />
     <UModal v-model:open="edit.open" title="메모와 태그" :description="edit.item?.title">
       <template #body>
         <div class="flex flex-col gap-3">

@@ -1,5 +1,5 @@
 import { extractCode, codeKey } from './code.js';
-import { check, source, sourceKey, sameTab, newItem, queryItems, validateBackup, restricted, newestCompare } from './model.js';
+import { STATUSES, check, source, sourceKey, sameTab, newItem, queryItems, validateBackup, restricted, newestCompare } from './model.js';
 import { POST_META_SCRIPT, parsePostMeta, fillSupjav, applyListPost, postId } from './collector.js';
 
 async function digest(value) {
@@ -7,6 +7,16 @@ async function digest(value) {
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,'0')).join('');
 }
 const SUPJAV_LIST = /^https:\/\/supjav\.com\/(?:[a-z]{2}\/)?category\//i;
+// 편집 창(ItemEditor) 저장: 제목·상태·메모·태그·품번 직접 지정·FC2 정보(docs/edit-plan.md). 품번 칸은 db.commit이 다시 계산
+function applyEdit(i, f, now) {
+  const str = (v, n) => typeof v === 'string' && v.length <= n;
+  if ('title' in f) { check(str(f.title, 2000), '제목을 확인하세요.'); i.title = f.title; }
+  if ('status' in f) { check(Object.hasOwn(STATUSES, f.status), '상태를 확인하세요.'); if (f.status === 'done' && i.status !== 'done') i.completedAt = now; i.status = f.status; }
+  if ('note' in f) { check(str(f.note, 100000), '메모를 확인하세요.'); i.note = f.note; }
+  if ('tags' in f) { check(Array.isArray(f.tags) && f.tags.length <= 100 && f.tags.every(t => str(t, 200)), '태그를 확인하세요.'); i.tags = [...new Set(f.tags)]; }
+  if ('codeManual' in f) { check(f.codeManual === null || str(f.codeManual, 100), '품번을 확인하세요.'); i.codeManual = f.codeManual?.trim() || null; }
+  if ('fc2' in f) { check(f.fc2 === null || (typeof f.fc2 === 'object' && !Array.isArray(f.fc2)), 'FC2 정보를 확인하세요.'); if (f.fc2 === null) delete i.fc2; else i.fc2 = f.fc2; }
+}
 export class VaultService {
   constructor(db, api) {
     this.db = db; this.api = api; this.session = crypto.randomUUID(); this.tail = Promise.resolve();
@@ -388,14 +398,16 @@ export class VaultService {
     const { items } = await this.db.snapshot();
     const item = items.find(i => i.id === id);
     if (!item || item.deletedAt !== null) return { saved: false };
-    item.fc2 = fc2; item.updatedAt = Date.now();
+    // 편집으로 직접 고친 칸(fc2.edited)은 재수집해도 그대로
+    const kept = item.fc2?.edited?.length && !fc2.hold ? Object.fromEntries(item.fc2.edited.map(k => [k, item.fc2[k]])) : null;
+    item.fc2 = kept ? { ...fc2, ...kept, edited: item.fc2.edited } : fc2; item.updatedAt = Date.now();
     // 항목 제목이 비었거나 품번뿐이거나 품번 없이 FC2 제목만이면 'FC2PPV 번호 제목'(supjav 탭과 같은 모양)
     const t = String(item.title || '').trim();
     if (fc2?.title && /^\d{6,10}$/.test(item.codeKey || '') && (!t || t === item.code || t === item.codeKey || t === fc2.title)) item.title = `FC2PPV ${item.codeKey} ${fc2.title}`;
     await this.db.commit({ items: [item] });
     return { saved: true };
   }
-  async mutate({ ids, action, note, tags, status }) {
+  async mutate({ ids, action, note, tags, status, fields }) {
     check(Array.isArray(ids) && ids.length > 0 && ids.length <= 100000, '항목을 선택하세요.');
     const { items } = await this.db.snapshot(); const byId = new Map(items.map(i => [i.id,i]));
     const selected = [...new Set(ids)].map(id => byId.get(id)); check(selected.every(Boolean), '항목을 찾을 수 없습니다.');
@@ -405,6 +417,7 @@ export class VaultService {
       else if (action === 'restore') i.deletedAt = null;
       else if (action === 'status') { check(['unread','reviewing','done'].includes(status) && i.deletedAt === null, '상태를 변경할 수 없습니다.'); i.status = status; i.completedAt=status==='done'?(i.completedAt||now):null; }
       else if (action === 'code') { check(ids.length === 1 && typeof note === 'string' && note.length <= 100, '품번을 확인하세요.'); i.codeManual = note.trim() || null; }
+      else if (action === 'item') { check(ids.length === 1 && fields && typeof fields === 'object', '편집 내용을 확인하세요.'); applyEdit(i, fields, now); }
       else if (action === 'edit') { check(ids.length === 1 && typeof note === 'string' && note.length <= 100000 && Array.isArray(tags) && tags.length <= 100 && tags.every(t => typeof t === 'string' && t.length <= 200), '메모·태그 길이를 확인하세요.'); i.note = note; i.tags = [...new Set(tags)]; }
       else throw new Error('지원하지 않는 작업입니다.');
       i.updatedAt = now;
