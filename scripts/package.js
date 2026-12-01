@@ -3,7 +3,8 @@ import { resolve, join } from 'node:path';
 const root=resolve('extension');
 const manifest=JSON.parse(await readFile(join(root,'manifest.json'),'utf8'));
 await mkdir('dist',{recursive:true});
-const output=resolve('dist',`local-tab-vault-${manifest.version}`);
+const pkg=JSON.parse(await readFile('package.json','utf8'));
+const output=resolve('dist',`local-tab-vault-${pkg.version}`); // 시험판은 package.json의 -testN
 await rm(output,{recursive:true,force:true});
 await cp(root,output,{recursive:true});
 const entries=await readdir(output);

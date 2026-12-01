@@ -74,7 +74,9 @@ async function startFc2({ windowId, max }) {
   try {
     const { items } = await service.db.snapshot();
     // 정보 없는 FC2 품번만(보류 항목은 제외 → 항목 ⋮ 메뉴 재수집으로만)
-    const all = items.filter(i => i.deletedAt === null && FC2_KEY.test(i.codeKey || '') && !i.fc2).sort((a, b) => b.createdAt - a.createdAt);
+    // 서버에 영상 파일이 있는 품번 먼저(서버 0.7.0~, 연동 안 되면 그냥 최근 저장순)
+    const files = new Set(sync.state?.url ? (await sync.request('GET', '/fc2files').catch(() => ({})))?.keys || [] : []);
+    const all = items.filter(i => i.deletedAt === null && FC2_KEY.test(i.codeKey || '') && !i.fc2).sort((a, b) => files.has(b.codeKey) - files.has(a.codeKey) || b.createdAt - a.createdAt);
     if (!all.length) throw new Error('FC2 정보가 없는 FC2 품번 항목이 없습니다.');
     const targets = all.slice(0, Math.max(1, Math.min(5000, Number(max) || 200))).map(i => ({ id: i.id, code: i.codeKey }));
     // 새 탭(뒤)에서 수집, 끝나거나 중지하면 닫음(인증 시간 초과면 열어 둠)
