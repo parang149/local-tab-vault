@@ -111,8 +111,8 @@ export class Fc2Runner {
   async fetchOne(tabId, code, onChallenge = () => {}) {
     const a = await this.page(tabId, workUrl(code), parseFc2db, onChallenge);
     if (a.status === 'ok') {
-      // fc2db에 태그가 없으면 FC2 페이지로 빈 칸(태그·제목·판매일·수록 시간·판매자·썸네일)만 채움. FC2 실패면 fc2db 정보 그대로
-      if (a.data.tags?.length) return { status: 'ok', data: a.data };
+      // fc2db에 태그나 제목이 없으면 FC2 페이지로 빈 칸(태그·제목·판매일·수록 시간·판매자·썸네일)만 채움. FC2 실패면 fc2db 정보 그대로
+      if (a.data.tags?.length && a.data.title) return { status: 'ok', data: a.data };
       const c = await this.page(tabId, fc2Url(code), parseFc2Page, onChallenge).catch(() => ({ status: 'unknown' }));
       if (c.status !== 'ok') return { status: 'ok', data: a.data };
       const d = { ...a.data };

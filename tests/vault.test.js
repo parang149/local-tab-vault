@@ -455,3 +455,16 @@ test('search matches FC2DB actor and seller names', () => {
   assert.deepEqual(queryItems(items, { search: '朝日奈' }).items.map(i => i.id), ['a']);
   assert.deepEqual(queryItems(items, { search: 'king power' }).items.map(i => i.id), ['a']);
 });
+
+test('setFc2: 제목이 품번뿐이면 FC2 제목으로, 다른 제목은 유지', async () => {
+  const f = fixture(1); await f.service.ready;
+  const now = Date.now();
+  const base = { url: '', urls: [], status: 'done', note: '', tags: [], createdAt: now, updatedAt: now, lastViewedAt: null, completedAt: now, deletedAt: null, warning: false, sources: [] };
+  await f.db.commit({ items: [{ ...base, id: 'code:4975150', title: '4975150', code: '4975150', codeKey: '4975150', recordOnly: true }, { ...base, id: 'b', title: 'FC2PPV 1234567 원래 제목' }] });
+  await f.service.setFc2({ id: 'code:4975150', fc2: { title: '※これは出会って（れんれん）' } });
+  await f.service.setFc2({ id: 'b', fc2: { title: '다른 제목' } });
+  const { items } = await f.db.snapshot();
+  const a = items.find(i => i.id === 'code:4975150'), b = items.find(i => i.id === 'b');
+  assert.deepEqual([a.title, a.codeKey], ['※これは出会って（れんれん）', '4975150']);
+  assert.equal(b.title, 'FC2PPV 1234567 원래 제목');
+});
