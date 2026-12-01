@@ -321,6 +321,13 @@ async function startFc2() {
     Object.assign(fc2s, { running: true, status: `${r.count}개 수집 시작 (남은 대상 ${r.left}개)`, error: false })
   } catch (e) { Object.assign(fc2s, { status: e instanceof Error ? e.message : String(e), error: true }) }
 }
+async function refetchSelected() {
+  try {
+    const r = await rpc<{ count: number }>('fc2Start', { windowId: windowId.value, ids: [...selected.value] })
+    Object.assign(fc2s, { running: true, status: `선택한 ${r.count}개 FC2 재수집 시작`, error: false })
+    say(`선택한 ${r.count}개 FC2 정보를 새 탭에서 다시 가져옵니다.`)
+  } catch (e) { say(e instanceof Error ? e.message : String(e), true) }
+}
 function stopFc2() { void rpc('fc2Stop').then(() => Object.assign(fc2s, { status: '지금 작품을 마치고 멈춥니다…', error: false })).catch(() => {}) }
 const FC2_REASON: Record<string, string> = { end: '끝까지 처리', stopped: '중지 버튼으로 멈춤', challenge: '사람 인증을 3분 안에 통과하지 않아 멈춤', 'tab-closed': '수집하던 탭이 닫혀 멈춤' }
 function stopCollect() { void rpc('supjavStop').then(() => Object.assign(collect, { status: '지금 쪽을 마치고 멈춥니다…', error: false })).catch(() => {}) }
@@ -497,6 +504,7 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
             <UButton size="sm" variant="soft" :disabled="busy || !selected.size" @click="bulk('done')">완료</UButton>
             <UButton size="sm" color="neutral" variant="soft" :disabled="busy || !selected.size" @click="bulk('unread')">미확인</UButton>
             <UButton size="sm" color="error" variant="soft" :disabled="busy || !selected.size" @click="bulk('delete')">휴지통</UButton>
+            <UButton size="sm" color="neutral" variant="soft" icon="i-lucide-refresh-cw" :disabled="busy || !selected.size || fc2s.running" @click="refetchSelected">재수집</UButton>
           </template>
           <UButton v-else size="sm" variant="soft" :disabled="busy || !selected.size" @click="bulk('restore')">복원</UButton>
         </template>
