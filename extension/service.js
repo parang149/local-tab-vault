@@ -417,7 +417,7 @@ export class VaultService {
     await this.db.commit({ items: [item] });
     return { saved: true };
   }
-  async mutate({ ids, action, note, tags, status, fields }) {
+  async mutate({ ids, action, note, tags, status, fields, rating }) {
     check(Array.isArray(ids) && ids.length > 0 && ids.length <= 100000, '항목을 선택하세요.');
     const { items } = await this.db.snapshot(); const byId = new Map(items.map(i => [i.id,i]));
     const selected = [...new Set(ids)].map(id => byId.get(id)); check(selected.every(Boolean), '항목을 찾을 수 없습니다.');
@@ -427,6 +427,7 @@ export class VaultService {
       else if (action === 'restore') i.deletedAt = null;
       else if (action === 'status') { check(['unread','reviewing','done'].includes(status) && i.deletedAt === null, '상태를 변경할 수 없습니다.'); i.status = status; i.completedAt=status==='done'?(i.completedAt||now):null; }
       else if (action === 'code') { check(ids.length === 1 && typeof note === 'string' && note.length <= 100, '품번을 확인하세요.'); i.codeManual = note.trim() || null; }
+      else if (action === 'rating') { check(ids.length === 1 && (rating === null || (typeof rating === 'number' && rating >= 0.5 && rating <= 5 && Number.isInteger(rating * 2))), '별점을 확인하세요.'); i.rating = rating; }
       else if (action === 'item') { check(ids.length === 1 && fields && typeof fields === 'object', '편집 내용을 확인하세요.'); applyEdit(i, fields, now); }
       else if (action === 'edit') { check(ids.length === 1 && typeof note === 'string' && note.length <= 100000 && Array.isArray(tags) && tags.length <= 100 && tags.every(t => typeof t === 'string' && t.length <= 200), '메모·태그 길이를 확인하세요.'); i.note = note; i.tags = [...new Set(tags)]; }
       else throw new Error('지원하지 않는 작업입니다.');

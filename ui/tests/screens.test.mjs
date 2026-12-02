@@ -145,6 +145,16 @@ test('item menu and bulk actions', async () => {
   app.unmount()
 })
 
+test('detail star rating saves with keyboard', async () => {
+  const b = backend()
+  const app = await mount(VaultPanel, { layout: 'sidebar' })
+  document.querySelector('[data-menu="상세 보기"]').click(); await settle()
+  const star = document.querySelector('[role=slider][aria-label="별점"]')
+  star.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); await settle()
+  assert.deepEqual(b.calls.filter(c => c.action === 'mutate').at(-1).args, { ids: ['a'], action: 'rating', rating: 0.5 })
+  app.unmount()
+})
+
 test('manager: five tabs and the sync tab asks permission without a port before connecting', async () => {
   const b = backend()
   const app = await mount(VaultPanel, { layout: 'manager' })

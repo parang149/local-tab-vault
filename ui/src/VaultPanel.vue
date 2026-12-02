@@ -4,6 +4,7 @@
 // 보관·닫기 안전 규칙은 백그라운드(service.js)에 있고, 화면은 같은 메시지만 보낸다.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ItemEditor from './ItemEditor.vue'
+import StarRating from './StarRating.vue'
 import { changes, ext, rpc, type SyncInfo, type VaultItem } from './rpc'
 // @ts-ignore 확장 쪽 공용 JS
 import { describeRun, describeProgress } from '../../extension/supjav-text.js'
@@ -30,7 +31,7 @@ const gotTabs = computed(() => [['all', view.value === 'done' ? '전체 완료' 
 const sort = ref('newest')
 const source = ref('all')
 // 출처 메뉴: 이름 옆에 그 출처를 고르면 나올 개수(상태 탭·받음 여부·검색 반영)
-const SOURCE_LABELS: [string, string][] = [['all', '전체'], ['supjav', 'supjav'], ['nocode', '품번 없음'], ['download', '다운로드'], ['notdownload', '안 받음'], ['fc2db', 'FC2DB 가져옴'], ['nofc2db', 'FC2DB 안 가져옴'], ['fc2hold', 'FC2DB 보류'], ['files', '파일 있음'], ['nofiles', '받았는데 파일 없음']]
+const SOURCE_LABELS: [string, string][] = [['all', '전체'], ['supjav', 'supjav'], ['nocode', '품번 없음'], ['download', '다운로드'], ['notdownload', '안 받음'], ['fc2db', 'FC2DB 가져옴'], ['nofc2db', 'FC2DB 안 가져옴'], ['fc2hold', 'FC2DB 보류'], ['files', '파일 있음'], ['nofiles', '받았는데 파일 없음'], ['rated', '별점 있음']]
 const sourceItems = computed(() => SOURCE_LABELS.map(([value, label]) => { const n = (result.value as any)?.sourceCounts?.[value]; return { value, label, suffix: n == null ? undefined : n.toLocaleString() } }))
 const search = ref('')
 const selecting = ref(false)
@@ -62,7 +63,7 @@ const tabs = computed(() => {
     { label: '전체', value: 'all' }, { label: `휴지통${c?.trash ? ` ${c.trash}` : ''}`, value: 'trash' },
   ]
 })
-const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }]
+const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }, { label: '별점순', value: 'rating' }]
 const STATUS = { unread: '미확인', reviewing: '확인 중', done: '완료' } as Record<string, string>
 watch([view, sort, source, got], () => { page.value = 1; selecting.value = false; void task(reload) })
 // 작업 시작은 지금 보는 정렬 방향을 따른다(최신순이면 화면 아래 = 더 오래된 항목으로 진행)
@@ -93,6 +94,13 @@ type Row = ListResult['items'][number]
 const info = reactive<{ open: boolean; item: Row | null }>({ open: false, item: null })
 const codeInput = ref('')
 const showDetail = (item: Row) => { codeInput.value = (item as any).codeManual || ''; Object.assign(info, { open: true, item }) }
+// 별점: 바로 저장(화면 먼저, 실패하면 되돌림), 연동 중이면 서버로
+const rate = (v: number | null) => {
+  const i = info.item as any; if (!i) return
+  const old = i.rating ?? null
+  i.rating = v
+  void rpc('mutate', { ids: [i.id], action: 'rating', rating: v }).then(() => refreshSoon(), e => { i.rating = old; say(e.message, true) })
+}
 // 품번 직접 입력: 비우면 제목에서 자동 계산 (code.js 규칙)
 const editorOpen = ref(false)
 const editorBusy = ref(false)
@@ -527,7 +535,7 @@ ${item.url}`"
           </button>
           <div class="mt-auto flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 text-xs text-muted">
             <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${item.title || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
-            <span class="min-w-0 flex-1 truncate">{{ STATUS[item.status] }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template></span>
+            <span class="min-w-0 flex-1 truncate">{{ STATUS[item.status] }}<template v-if="(item as any).rating != null"> · ★{{ (item as any).rating }}</template><template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template></span>
             <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
               <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-ellipsis-vertical" aria-label="항목 메뉴" :disabled="busy" />
             </UDropdownMenu>
@@ -542,7 +550,7 @@ ${item.url}`"
           <button type="button" class="min-w-0 flex-1 text-left disabled:cursor-default" :disabled="busy || item.warning || item.deletedAt !== null" :title="`${item.title}\n${item.url}`"
             @click="selecting ? toggle(item.id) : itemAction('open', item)" @auxclick="middleClick($event, item)">
             <span class="block truncate font-medium">{{ item.title || '(제목 없음)' }}</span>
-            <span class="block truncate text-xs text-muted">{{ STATUS[item.status] }} · {{ domain(item.url) }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template><template v-if="item.warning"> · 제한 URL</template><template v-if="item.note"> · 메모</template><template v-if="(item as any).nyaa?.downloaded?.count"> · 받음<template v-if="(item as any).nyaa.downloaded.slot"> · {{ (item as any).nyaa.downloaded.slot }}</template></template></span>
+            <span class="block truncate text-xs text-muted">{{ STATUS[item.status] }}<template v-if="(item as any).rating != null"> · ★{{ (item as any).rating }}</template> · {{ domain(item.url) }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template><template v-if="item.warning"> · 제한 URL</template><template v-if="item.note"> · 메모</template><template v-if="(item as any).nyaa?.downloaded?.count"> · 받음<template v-if="(item as any).nyaa.downloaded.slot"> · {{ (item as any).nyaa.downloaded.slot }}</template></template></span>
           </button>
           <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
             <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-ellipsis-vertical" aria-label="항목 메뉴" :disabled="busy" />
@@ -629,6 +637,7 @@ ${item.url}`"
         <div v-if="info.item" class="flex flex-col gap-3 text-sm">
           <img v-if="thumbOf(info.item)" :src="thumbOf(info.item)" alt="" referrerpolicy="no-referrer" class="w-full rounded-md bg-accented object-contain" />
           <a :href="info.item.url" target="_blank" rel="noreferrer noopener" class="break-all text-primary hover:underline">{{ info.item.url }}</a>
+          <StarRating :model-value="(info.item as any).rating ?? null" label="별점" @update:model-value="rate" />
           <dl class="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5">
             <template v-for="r in detailRows" :key="r[0]"><dt class="text-muted">{{ r[0] }}</dt><dd class="break-words whitespace-pre-wrap"><template v-if="LINK_ROWS.includes(r[0])"><a v-for="u in r[1].split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline">{{ u }}</a></template><template v-else-if="NAME_ROWS.includes(r[0])"><button v-for="n in r[1].split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ r[1] }}</template></dd></template>
             <dt class="text-muted">품번</dt>

@@ -41,6 +41,7 @@ export const SOURCES = {
   fc2hold: i => !!i.fc2?.hold,
   files: i => !!i.files?.count,
   nofiles: i => !!i.nyaa?.downloaded?.count && !i.files?.count,
+  rated: i => i.rating != null,
 };
 export function queryItems(items, options = {}) {
   const q = String(options.search || '').toLocaleLowerCase();
@@ -68,7 +69,7 @@ ${(i.fc2?.tags || []).join(' ')}`.toLocaleLowerCase().includes(q)));
   const preGot = pre.filter(gotOk);
   const sourceCounts = Object.fromEntries(['all', ...Object.keys(SOURCES)].map(k => [k, preGot.filter(i => inSource(i, k)).length]));
   const filtered = base.filter(gotOk);
-  const compare = options.sort === 'domain' ? (a,b) => domain(a.url).localeCompare(domain(b.url), 'ko') : options.sort === 'title' ? (a,b) => a.title.localeCompare(b.title, 'ko') : options.sort === 'recent' ? (a,b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0) : options.sort === 'newest' ? newestCompare : (a,b) => a.createdAt - b.createdAt;
+  const compare = options.sort === 'domain' ? (a,b) => domain(a.url).localeCompare(domain(b.url), 'ko') : options.sort === 'title' ? (a,b) => a.title.localeCompare(b.title, 'ko') : options.sort === 'recent' ? (a,b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0) : options.sort === 'newest' ? newestCompare : options.sort === 'rating' ? (a,b) => (b.rating ?? -1) - (a.rating ?? -1) || newestCompare(a, b) : (a,b) => a.createdAt - b.createdAt;
   filtered.sort((a,b) => compare(a,b) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const page = Math.max(1, Math.min(pages, Number(options.page) || 1));
