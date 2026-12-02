@@ -29,6 +29,7 @@ async function compile(rel) {
   for (const [, p] of code.matchAll(/from '\.\/([^']+\.vue)'/g)) await compile(p)
   code = code.replace(/from '(\.[^']+)'/g, (_, p) => {
     if (p.endsWith('rpc')) return `from '${new URL('rpc.mjs', OUT).href}'`
+    if (p === './rating-filter') return `from '${new URL('rating-filter.mjs', OUT).href}'`
     if (p.endsWith('.vue')) return `from '${new URL(p.slice(2).replace(/\//g, '_') + '.mjs', OUT).href}'`
     return `from '${new URL(p, file).href}'`
   })
@@ -36,6 +37,7 @@ async function compile(rel) {
   await writeFile(out, code)
   return (await import(out.href)).default
 }
+await writeFile(new URL('rating-filter.mjs', OUT), ts.transpileModule(await readFile(new URL('rating-filter.ts', SRC), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText)
 await writeFile(new URL('rpc.mjs', OUT), ts.transpileModule(await readFile(new URL('rpc.ts', SRC), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText)
 
 // Nuxt UI 대역 부품
@@ -142,6 +144,15 @@ test('item menu and bulk actions', async () => {
   button('휴지통').click(); await settle()
   button('휴지통으로 이동').click(); await settle()
   assert.deepEqual(b.calls.filter(c => c.action === 'mutate').at(-1).args, { ids: ['a'], action: 'delete', status: 'done' })
+  app.unmount()
+})
+
+test('minimum rating dropdown is sent with the list request', async () => {
+  const b = backend()
+  const app = await mount(VaultPanel, { layout: 'sidebar' })
+  const sel = document.querySelector('select[aria-label="최저 별점"]')
+  sel.value = '4'; sel.dispatchEvent(new Event('change')); await settle()
+  assert.equal(b.calls.filter(c => c.action === 'list').at(-1).args.minRating, '4')
   app.unmount()
 })
 

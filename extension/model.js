@@ -41,8 +41,14 @@ export const SOURCES = {
   fc2hold: i => !!i.fc2?.hold,
   files: i => !!i.files?.count,
   nofiles: i => !!i.nyaa?.downloaded?.count && !i.files?.count,
-  rated: i => i.rating != null,
 };
+// 최저 별점(WEBUI rating-filter.ts와 같은 규칙): all | rated | none | 숫자 이상
+export const MIN_RATING_VALUES = ['all', 'rated', '1', '2', '3', '4', '4.5', '5', 'none'];
+export function minRatingOk(r, min) {
+  if (!min || min === 'all') return true;
+  if (min === 'none') return r == null;
+  return r != null && r >= (min === 'rated' ? 0.5 : Number(min));
+}
 export function queryItems(items, options = {}) {
   const q = String(options.search || '').toLocaleLowerCase();
   const counts = { total: 0, unread: 0, reviewing: 0, done: 0, trash: 0 };
@@ -68,12 +74,13 @@ ${(i.fc2?.tags || []).join(' ')}`.toLocaleLowerCase().includes(q)));
   // 출처 메뉴 개수: 그 출처를 고르면 나올 개수(상태 탭·받음 여부·검색 반영)
   const preGot = pre.filter(gotOk);
   const sourceCounts = Object.fromEntries(['all', ...Object.keys(SOURCES)].map(k => [k, preGot.filter(i => inSource(i, k)).length]));
-  const filtered = base.filter(gotOk);
+  const minRatingCounts = Object.fromEntries(MIN_RATING_VALUES.map(k => [k, base.filter(gotOk).filter(i => minRatingOk(i.rating, k)).length]));
+  const filtered = base.filter(gotOk).filter(i => minRatingOk(i.rating, options.minRating));
   const compare = options.sort === 'domain' ? (a,b) => domain(a.url).localeCompare(domain(b.url), 'ko') : options.sort === 'title' ? (a,b) => a.title.localeCompare(b.title, 'ko') : options.sort === 'recent' ? (a,b) => (b.lastViewedAt || 0) - (a.lastViewedAt || 0) : options.sort === 'newest' ? newestCompare : options.sort === 'rating' ? (a,b) => (b.rating ?? -1) - (a.rating ?? -1) || newestCompare(a, b) : (a,b) => a.createdAt - b.createdAt;
   filtered.sort((a,b) => compare(a,b) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const page = Math.max(1, Math.min(pages, Number(options.page) || 1));
-  return { counts, gotCounts, sourceCounts, total: filtered.length, page, pages, items: filtered.slice((page-1)*PAGE_SIZE, page*PAGE_SIZE) };
+  return { counts, gotCounts, sourceCounts, minRatingCounts, total: filtered.length, page, pages, items: filtered.slice((page-1)*PAGE_SIZE, page*PAGE_SIZE) };
 }
 export function validateBackup(data) {
   check(data && data.format === 'local-tab-vault' && [1,2,3].includes(data.version) && Array.isArray(data.items) && Array.isArray(data.jobs) && Array.isArray(data.checkpoints) && (data.settings === undefined || (Array.isArray(data.settings) && data.settings.every(s => s && typeof s.id === 'string'))), '지원하지 않는 백업 형식입니다.');

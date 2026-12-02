@@ -479,3 +479,15 @@ test('편집: 항목 칸 바꾸기, 직접 고친 FC2 칸은 재수집해도 유
   assert.deepEqual([e.status, !!e.completedAt, e.note, e.tags, e.fc2.title, e.fc2.seller.name, e.fc2.tags, e.codeKey], ['done', true, 'n', ['a'], '고친 제목', 'S', ['t'], '7654321']);
   await assert.rejects(f.service.mutate({ ids: ['e'], action: 'item', fields: { status: 'x' } }), /상태/);
 });
+
+test('queryItems minimum rating filter and counts', () => {
+  const mk = (id, rating) => ({ id, url: `https://e.com/${id}`, title: id, note: '', tags: [], status: 'unread', deletedAt: null, createdAt: 1, rating });
+  const items = [mk('a', null), mk('b', 3), mk('c', 4.5), mk('d', 5)];
+  const ids = min => queryItems(items, { minRating: min }).items.map(i => i.id).sort();
+  assert.deepEqual(ids('all'), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(ids('4'), ['c', 'd']);
+  assert.deepEqual(ids('none'), ['a']);
+  const r = queryItems(items, { minRating: 'rated' });
+  assert.equal(r.total, 3);
+  assert.equal(r.minRatingCounts['5'], 1);
+});

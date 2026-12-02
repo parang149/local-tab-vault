@@ -5,6 +5,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ItemEditor from './ItemEditor.vue'
 import StarRating from './StarRating.vue'
+import { MIN_RATINGS, loadMin } from './rating-filter'
 import { changes, ext, rpc, type SyncInfo, type VaultItem } from './rpc'
 // @ts-ignore 확장 쪽 공용 JS
 import { describeRun, describeProgress } from '../../extension/supjav-text.js'
@@ -30,8 +31,11 @@ const gotShown = computed(() => view.value === 'done' || view.value === 'all')
 const gotTabs = computed(() => [['all', view.value === 'done' ? '전체 완료' : '전체'], ['download', '다운로드'], ['notdownload', '다운로드 안 함']].map(([value, label]) => ({ value, label: (result.value as any)?.gotCounts ? `${label} ${(result.value as any).gotCounts[value]}` : label })))
 const sort = ref('newest')
 const source = ref('all')
+// 최저 별점(docs/rating-filter-plan.md)
+const minRating = ref(loadMin('vault-min-rating'))
+const minRatingItems = computed(() => MIN_RATINGS.map(o => { const n = (result.value as any)?.minRatingCounts?.[o.value]; return { ...o, suffix: n == null ? undefined : n.toLocaleString() } }))
 // 출처 메뉴: 이름 옆에 그 출처를 고르면 나올 개수(상태 탭·받음 여부·검색 반영)
-const SOURCE_LABELS: [string, string][] = [['all', '전체'], ['supjav', 'supjav'], ['nocode', '품번 없음'], ['download', '다운로드'], ['notdownload', '안 받음'], ['fc2db', 'FC2DB 가져옴'], ['nofc2db', 'FC2DB 안 가져옴'], ['fc2hold', 'FC2DB 보류'], ['files', '파일 있음'], ['nofiles', '받았는데 파일 없음'], ['rated', '별점 있음']]
+const SOURCE_LABELS: [string, string][] = [['all', '전체'], ['supjav', 'supjav'], ['nocode', '품번 없음'], ['download', '다운로드'], ['notdownload', '안 받음'], ['fc2db', 'FC2DB 가져옴'], ['nofc2db', 'FC2DB 안 가져옴'], ['fc2hold', 'FC2DB 보류'], ['files', '파일 있음'], ['nofiles', '받았는데 파일 없음']]
 const sourceItems = computed(() => SOURCE_LABELS.map(([value, label]) => { const n = (result.value as any)?.sourceCounts?.[value]; return { value, label, suffix: n == null ? undefined : n.toLocaleString() } }))
 const search = ref('')
 const selecting = ref(false)
@@ -52,7 +56,7 @@ async function task(fn: () => Promise<void>) {
 function refreshSoon() { if (busy.value) pendingRefresh = true; else void task(reload) }
 
 async function reload() {
-  const r = await rpc<ListResult>('list', { page: page.value, search: search.value, status: view.value === 'all' || view.value === 'trash' ? '' : view.value, sort: sort.value, source: source.value, got: gotShown.value ? got.value : 'all', trash: view.value === 'trash' })
+  const r = await rpc<ListResult>('list', { page: page.value, search: search.value, status: view.value === 'all' || view.value === 'trash' ? '' : view.value, sort: sort.value, source: source.value, minRating: minRating.value, got: gotShown.value ? got.value : 'all', trash: view.value === 'trash' })
   result.value = r; page.value = r.page; selected.value = new Set()
 }
 const remaining = computed(() => result.value ? result.value.counts.unread + result.value.counts.reviewing : null)
@@ -65,7 +69,8 @@ const tabs = computed(() => {
 })
 const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }, { label: '별점순', value: 'rating' }]
 const STATUS = { unread: '미확인', reviewing: '확인 중', done: '완료' } as Record<string, string>
-watch([view, sort, source, got], () => { page.value = 1; selecting.value = false; void task(reload) })
+watch(minRating, v => localStorage.setItem('vault-min-rating', v))
+watch([view, sort, source, got, minRating], () => { page.value = 1; selecting.value = false; void task(reload) })
 // 작업 시작은 지금 보는 정렬 방향을 따른다(최신순이면 화면 아래 = 더 오래된 항목으로 진행)
 watch(sort, value => void rpc('setWorkOrder', { order: value === 'newest' ? 'newest' : 'oldest' }).catch(() => {}), { immediate: true })
 let searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -499,6 +504,9 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
         <USelect v-model="source" size="md" :items="sourceItems" class="w-32" aria-label="출처">
           <template #item-trailing="{ item }"><span v-if="(item as any).suffix" class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
         </USelect>
+        <USelect v-model="minRating" size="md" :items="minRatingItems" class="w-28" aria-label="최저 별점">
+          <template #item-trailing="{ item }"><span v-if="(item as any).suffix" class="text-xs text-muted tabular-nums">{{ (item as any).suffix }}</span></template>
+        </USelect>
         <USelect v-model="sort" size="md" :items="SORTS" class="w-28" aria-label="정렬" />
         <UButton size="md" color="neutral" variant="soft" icon="i-lucide-refresh-cw" aria-label="새로고침" :disabled="busy" @click="task(reload)" />
       </div>
@@ -532,10 +540,11 @@ ${item.url}`"
             <img v-if="thumbOf(item)" :src="thumbOf(item)" alt="" loading="lazy" referrerpolicy="no-referrer" class="aspect-[320/216] w-full bg-accented object-cover" />
             <span v-else class="grid aspect-[320/216] w-full place-items-center bg-accented text-muted"><UIcon name="i-lucide-image-off" class="size-6" /></span>
             <span class="line-clamp-2 px-2.5 pt-2 text-sm leading-snug">{{ item.title || '(제목 없음)' }}</span>
+            <span v-if="(item as any).rating != null" class="pointer-events-none absolute top-0 left-0 flex aspect-[320/216] w-full items-end p-1.5"><span class="rounded-md bg-black/65 px-1.5 text-xs font-semibold text-[#f5b301] tabular-nums">★{{ (item as any).rating }}</span></span>
           </button>
           <div class="mt-auto flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 text-xs text-muted">
             <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${item.title || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
-            <span class="min-w-0 flex-1 truncate">{{ STATUS[item.status] }}<template v-if="(item as any).rating != null"> · ★{{ (item as any).rating }}</template><template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template></span>
+            <span class="min-w-0 flex-1 truncate">{{ STATUS[item.status] }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template></span>
             <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
               <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-ellipsis-vertical" aria-label="항목 메뉴" :disabled="busy" />
             </UDropdownMenu>
