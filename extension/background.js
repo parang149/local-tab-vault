@@ -137,10 +137,21 @@ async function onCommand(cmd) {
       await new Promise(r => setTimeout(r, 500)); page = await read();
     }
     if (javten) {
+      const onVideo = () => new RegExp(`/video/[0-9]+/id${cmd.code}(/|$)`).test(page.url || '');
+      // 스크립트로 넘어가는 경우 잠깐 기다림
+      for (let i = 0; i < 6 && !onVideo(); i++) { await new Promise(r => setTimeout(r, 1000)); try { page = await read(); } catch { /* 이동 중 */ } }
+      if (!onVideo()) {
+        // 검색 결과 목록이면 그 품번 작품 링크로 들어감
+        const link = [...new DOMParser().parseFromString(page.html, 'text/html').querySelectorAll('a[href]')].map(a => new URL(a.getAttribute('href'), page.url).href).find(h => new RegExp(`/video/[0-9]+/id${cmd.code}(/|$)`).test(h));
+        if (link) {
+          const next = new Promise(res => { const up = (id, ch) => { if (id === tab.id && ch.status === 'complete') { browser.tabs.onUpdated.removeListener(up); res(); } }; browser.tabs.onUpdated.addListener(up); setTimeout(() => { browser.tabs.onUpdated.removeListener(up); res(); }, 30000); });
+          await browser.tabs.update(tab.id, { url: link }); await next; await new Promise(r => setTimeout(r, 500)); page = await read();
+        }
+      }
       const doc = new DOMParser().parseFromString(page.html, 'text/html');
       if (!doc.querySelector('base')) { const b = doc.createElement('base'); b.href = page.url; doc.head.append(b); }
       const p = parseJavten(doc, page.url, cmd.code);
-      if (p.status !== 'ok') { void report({ status: 'missing', message: p.status === 'missing' ? 'javten에 그 품번 작품이 없습니다.' : '작품 정보를 읽지 못했습니다.' }); return; }
+      if (p.status !== 'ok') { void report({ status: 'missing', message: p.status === 'missing' ? `javten에 그 품번 작품이 없습니다 (${String(page.url).replace(/^https:\/\/[^/]+/, '').slice(0, 80)} · ${String(page.title).slice(0, 40)})` : `작품 정보를 읽지 못했습니다 (${p.status})` }); return; }
       const r = await service.ready.then(() => service.run(() => service.fillFc2Code({ code: cmd.code, data: p.data, source: 'javten' })));
       if (r.filled) { sync.flush(); refreshViews(); }
       void report({ status: r.found ? 'done' : 'missing', title: p.data.title, url: page.url, message: !r.found ? '보관함에 그 품번 항목이 없습니다.' : r.filled ? `빈 칸 ${r.filled}개 채움` : '바뀐 칸 없음' });

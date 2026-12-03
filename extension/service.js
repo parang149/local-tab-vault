@@ -439,7 +439,7 @@ export class VaultService {
   // 다른 사이트(javten) FC2 정보로 그 품번 항목의 빈 칸만 채움. 직접 고친 칸·있는 값은 그대로
   async fillFc2Code({ code, data, source }) {
     const { items } = await this.db.snapshot();
-    const item = items.find(i => i.deletedAt === null && i.codeKey === code);
+    const item = items.find(i => i.deletedAt === null && i.codeKey === code) || items.find(i => i.deletedAt === null && String(i.codeKey || '').replace(/^FC2(PPV)?/i, '') === code);
     if (!item) return { found: false, filled: 0 };
     const old = item.fc2 && !item.fc2.hold && !item.fc2.missing ? item.fc2 : null;
     const empty = v => Array.isArray(v) ? !v.length : v === null || v === undefined || v === '';
