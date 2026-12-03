@@ -9,9 +9,9 @@ const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uD
 export const wellFormed = (_, v) => typeof v === 'string' ? (v.toWellFormed ? v.toWellFormed() : v.replace(LONE, '�')) : v;
 
 export class ServerSync {
-  constructor(db, { fetch = (...a) => globalThis.fetch(...a), EventSource = globalThis.EventSource, onChange = () => {}, onStatus = () => {}, delay = 1000, maxBackoff = 60000, exclusive = fn => fn(), log = () => {} } = {}) {
+  constructor(db, { fetch = (...a) => globalThis.fetch(...a), EventSource = globalThis.EventSource, onChange = () => {}, onCommand = () => {}, onStatus = () => {}, delay = 1000, maxBackoff = 60000, exclusive = fn => fn(), log = () => {} } = {}) {
     // exclusive: 보관함 작업 큐. 화면 작업(읽고-고쳐-저장) 사이에 서버 변경이 끼어들지 않게 한다.
-    Object.assign(this, { db, fetchImpl: fetch, ES: EventSource, onChange, onStatus, delay, maxBackoff, exclusive, log });
+    Object.assign(this, { db, fetchImpl: fetch, ES: EventSource, onChange, onCommand, onStatus, delay, maxBackoff, exclusive, log });
     this.state = null; this.status = 'off'; this.error = ''; this.tail = Promise.resolve(); this.backoff = 1000;
     this.source = null; this.pushTimer = null; this.retryTimer = null; this.lastSync = null;
     db.onQueued = () => this.schedulePush();
@@ -134,6 +134,7 @@ export class ServerSync {
       if (!this.state?.enabled) return;
       const source = this.source = new this.ES(this.state.url + '/events');
       source.addEventListener('vault', event => { if (Number(event.data) > (this.state.cursor || 0)) void this.serial(() => this.pull()).catch(e => this.failed(e)); });
+      source.addEventListener('command', event => { try { this.onCommand(JSON.parse(event.data)); } catch { /* 잘못된 명령 무시 */ } });
       let opened = false;
       source.onopen = () => { this.backoff = 1000; this.setStatus('connected'); if (opened) void this.catchUp().catch(e => this.failed(e)); opened = true; };
       source.onerror = () => { if (this.source !== source) return; this.setStatus('offline', '실시간 연결이 끊겨 다시 연결 중'); if (source.readyState === 2) this.failed(new Error('실시간 연결 종료')); };

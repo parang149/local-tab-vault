@@ -35,7 +35,7 @@ export function postDate(meta) {
   return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
 }
 
-const CHALLENGE_TITLE = /just a moment|잠시만 기다리십시오|しばらくお待ちください|attention required/i;
+export const CHALLENGE_TITLE = /just a moment|잠시만 기다리십시오|しばらくお待ちください|attention required/i;
 export function isChallenge(status, doc) {
   if (status === 403 || status === 503 || status === 429) return true;
   return CHALLENGE_TITLE.test(doc?.title || '') || !!doc?.querySelector('#challenge-form, #challenge-error-text, script[src*="challenge-platform"]');
@@ -56,6 +56,13 @@ export function parseList(doc) {
     posts.push({ id, url, title: title.slice(0, 1000), thumb: thumbUrl(img?.getAttribute('data-original') || img?.getAttribute('src') || ''), date: postDate(post.querySelector('.meta')) });
   }
   return posts;
+}
+
+// supjav 품번 검색 결과에서 제목이 FC2이고 번호가 같은 글 중 가장 최근 것(날짜 → 글 번호)
+export function pickFc2Post(posts, code) {
+  const hits = posts.filter(p => /fc2/i.test(p.title) && codeKey(extractCode(p.title)) === code);
+  hits.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || Number(b.id) - Number(a.id));
+  return hits[0] || null;
 }
 
 export class CollectorDB {

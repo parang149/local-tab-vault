@@ -155,3 +155,15 @@ test('fill mode keeps paging past known posts and stops when no empty items rema
   assert.equal(r.reason, 'filled');
   assert.equal(r.pages, 2, 'did not stop on page 1 although nothing new');
 });
+
+test('품번 검색 결과에서 FC2이고 번호가 같은 최신 글만 고른다', async () => {
+  const { pickFc2Post } = await import('../extension/collector.js');
+  const posts = [
+    { id: '10', title: '10musume 123456_01 素人', date: '2026-01-05' },
+    { id: '11', title: 'FC2PPV 1234567 다른 번호', date: '2026-01-06' },
+    { id: '12', title: 'FC2PPV 123456 옛 글', date: '2025-01-01' },
+    { id: '13', title: '[FC2-PPV-123456] 새 글', date: '2026-01-01' },
+  ];
+  assert.equal(pickFc2Post(posts, '123456').id, '13');
+  assert.equal(pickFc2Post(posts.slice(0, 2), '123456'), null);
+});

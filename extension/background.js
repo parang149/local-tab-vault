@@ -1,6 +1,6 @@
 import { VaultDB } from './db.js';
 import { VaultService } from './service.js';
-import { Collector, CollectorDB, currentTabLoader, listPage, postId, POST_META_SCRIPT, parsePostMeta } from './collector.js';
+import { Collector, CollectorDB, currentTabLoader, listPage, postId, POST_META_SCRIPT, parsePostMeta, parseList, pickFc2Post, CHALLENGE_TITLE } from './collector.js';
 import { ServerSync } from './sync.js';
 import { FcNyaa } from './fcnyaa.js';
 import { Fc2Runner, FC2_KEY } from './fc2db.js';
@@ -78,7 +78,7 @@ async function startFc2({ windowId, max, ids }) {
     const files = new Set(sync.state?.url ? (await sync.request('GET', '/fc2files').catch(() => ({})))?.keys || [] : []);
     // ids: 선택한 항목 재수집(정보 있음·보류 포함, 최대 개수 무시)
     const pick = Array.isArray(ids) ? new Set(ids) : null;
-    const all = items.filter(i => i.deletedAt === null && FC2_KEY.test(i.codeKey || '') && (pick ? pick.has(i.id) : !i.fc2)).sort((a, b) => files.has(b.codeKey) - files.has(a.codeKey) || b.createdAt - a.createdAt);
+    const all = items.filter(i => i.deletedAt === null && FC2_KEY.test(i.codeKey || '') && (pick ? pick.has(i.id) : !i.fc2 || i.fc2.filled === false)).sort((a, b) => files.has(b.codeKey) - files.has(a.codeKey) || b.createdAt - a.createdAt);
     if (!all.length) throw new Error(pick ? '선택한 항목 중 FC2 품번이 없습니다.' : 'FC2 정보가 없는 FC2 품번 항목이 없습니다.');
     const targets = (pick ? all : all.slice(0, Math.max(1, Math.min(5000, Number(max) || 200)))).map(i => ({ id: i.id, code: i.codeKey }));
     // 새 탭(뒤)에서 수집, 끝나거나 중지하면 닫음(인증 시간 초과면 열어 둠)
@@ -106,6 +106,42 @@ async function fc2One({ id }) {
     notify({ type: 'fc2-one-done', code: item.codeKey, status: r.status });
   }, error => notify({ type: 'fc2-one-done', code: item.codeKey, status: 'error', error: error instanceof Error ? error.message : String(error) }));
   return { started: true, code: item.codeKey };
+}
+// WEBUI 명령(서버 SSE): supjav에서 FC2 품번 검색 → 맞는 최신 글을 그 항목에 빈 칸만 채움. 여러 PC 중 먼저 맡은 하나만.
+async function onCommand(cmd) {
+  if (cmd?.kind !== 'supjav' || !/^[0-9a-f]{16}$/.test(cmd.id || '') || !FC2_KEY.test(cmd.code || '')) return;
+  const report = body => sync.request('POST', `/command/${cmd.id}`, body).catch(() => {});
+  try { await sync.request('POST', `/command/${cmd.id}`, { status: 'running' }); } catch { return; } // 다른 확장이 맡음
+  try { lock('collect'); } catch (e) { void report({ status: 'error', message: e.message }); return; }
+  let tab = null, keep = false;
+  try {
+    tab = await browser.tabs.create({ url: 'about:blank', active: false });
+    const url = `https://supjav.com/ja/?s=${cmd.code}`;
+    const loaded = new Promise((resolve, reject) => {
+      const done = (fn, v) => { clearTimeout(timer); browser.tabs.onUpdated.removeListener(up); browser.tabs.onRemoved.removeListener(rm); fn(v); };
+      const up = (id, ch, t) => { if (id === tab.id && ch.status === 'complete' && t?.url && t.url !== 'about:blank') done(resolve); };
+      const rm = id => { if (id === tab.id) done(reject, new Error('수집하던 탭이 닫혔습니다.')); };
+      const timer = setTimeout(() => done(reject, new Error('페이지가 열리지 않습니다.')), 30000);
+      browser.tabs.onUpdated.addListener(up); browser.tabs.onRemoved.addListener(rm);
+    });
+    await browser.tabs.update(tab.id, { url }); await loaded;
+    const read = async () => (await browser.tabs.executeScript(tab.id, { code: '({ title: document.title, html: document.documentElement.outerHTML })' }))[0] || { title: '', html: '' };
+    let page = await read();
+    if (CHALLENGE_TITLE.test(page.title)) {
+      void browser.tabs.update(tab.id, { active: true }).catch(() => {}); void browser.windows.update(tab.windowId, { focused: true }).catch(() => {});
+      void report({ status: 'challenge', message: 'Cloudflare 확인 화면: 브라우저에서 통과해 주세요.' });
+      const until = Date.now() + 180000;
+      while (CHALLENGE_TITLE.test(page.title) && Date.now() < until) { await new Promise(r => setTimeout(r, 1000)); try { page = await read(); } catch { /* 이동 중 */ } }
+      if (CHALLENGE_TITLE.test(page.title)) { keep = true; throw new Error('Cloudflare 확인 시간 초과'); }
+      await new Promise(r => setTimeout(r, 500)); page = await read();
+    }
+    const post = pickFc2Post(parseList(new DOMParser().parseFromString(page.html, 'text/html')), cmd.code);
+    if (!post) { void report({ status: 'missing', message: '검색 결과에 FC2 글이 없습니다.' }); return; }
+    const r = await service.ready.then(() => service.run(() => service.fillSupjavCode({ code: cmd.code, post })));
+    sync.flush(); refreshViews();
+    void report({ status: 'done', title: post.title, url: post.url, message: r.added ? '새 항목' : r.filled ? '빈 칸 채움' : '바뀐 칸 없음' });
+  } catch (e) { void report({ status: 'error', message: e instanceof Error ? e.message : String(e) }); }
+  finally { unlock('collect'); if (tab && !keep) void browser.tabs.remove(tab.id).catch(() => {}); }
 }
 browser.runtime.onMessage.addListener((message,sender) => {
   if (sender.id !== browser.runtime.id || !pages.includes(sender.url)) return undefined;
@@ -147,7 +183,7 @@ browser.runtime.onMessage.addListener((message,sender) => {
   return undefined;
 });
 const service = new VaultService(new VaultDB(), browser);
-const sync = new ServerSync(service.db, { exclusive: fn => service.run(fn), onChange: () => refreshViews(), onStatus: info => void Promise.resolve(info).then(i => notify({ type: 'vault-sync-status', ...i })), log: syncLog });
+const sync = new ServerSync(service.db, { exclusive: fn => service.run(fn), onChange: () => refreshViews(), onCommand: c => void onCommand(c), onStatus: info => void Promise.resolve(info).then(i => notify({ type: 'vault-sync-status', ...i })), log: syncLog });
 // 연동 준비(sync.start가 db.sync를 켬) 뒤에 품번을 채워야 바뀐 내용이 서버 대기열에 들어간다
 void service.ready.then(() => sync.start()).then(() => service.run(() => service.backfillCodes())).catch(() => {});
 // FC@nyaa: 같은 PC의 nyaa.exe와 연동 (예전 유저스크립트·AHK의 브라우저 쪽 일)

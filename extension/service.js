@@ -16,6 +16,7 @@ function applyEdit(i, f, now) {
   if ('tags' in f) { check(Array.isArray(f.tags) && f.tags.length <= 100 && f.tags.every(t => str(t, 200)), '태그를 확인하세요.'); i.tags = [...new Set(f.tags)]; }
   if ('codeManual' in f) { check(f.codeManual === null || str(f.codeManual, 100), '품번을 확인하세요.'); i.codeManual = f.codeManual?.trim() || null; }
   if ('fc2' in f) { check(f.fc2 === null || (typeof f.fc2 === 'object' && !Array.isArray(f.fc2)), 'FC2 정보를 확인하세요.'); if (f.fc2 === null) delete i.fc2; else i.fc2 = f.fc2; }
+  if ('meta' in f) { check(f.meta === null || (typeof f.meta === 'object' && !Array.isArray(f.meta)), '작품 정보를 확인하세요.'); if (f.meta === null) delete i.meta; else i.meta = f.meta; }
 }
 export class VaultService {
   constructor(db, api) {
@@ -329,6 +330,22 @@ export class VaultService {
   }
   // supjav 수집 글을 보관함 항목으로 넣는다. 같은 URL이 이미 있으면(완료·휴지통 포함) 건너뛴다.
   // 게시 날짜가 오래된 글부터 저장해 저장 순서가 시간순을 유지하게 한다.
+  // WEBUI 명령 supjav 수집: 그 품번 항목에 supjav 글을 빈 칸만 채워 붙임(없으면 새 항목)
+  async fillSupjavCode({ code, post }) {
+    check(post && /^https:\/\/supjav\.com\//.test(post.url || '') && typeof post.title === 'string', '수집 결과가 올바르지 않습니다.');
+    const { items } = await this.db.snapshot();
+    const it = items.find(i => i.deletedAt === null && i.codeKey === code);
+    if (!it) { const r = await this.addCollected({ posts: [post] }); return { added: r.added || 0, filled: 0 }; }
+    const before = JSON.stringify(it);
+    if (it.recordOnly) { it.recordOnly = false; it.url = post.url; }
+    if (it.url !== post.url) it.urls = [...new Set([...(it.urls || []), post.url])];
+    const bare = String(it.title || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+    if (!bare || [code, 'FC2' + code, 'FC2PPV' + code].includes(bare)) it.title = post.title.slice(0, 1000);
+    fillSupjav(it, post);
+    const changed = JSON.stringify(it) !== before;
+    if (changed) await this.db.commit({ items: [it] });
+    return { added: 0, filled: changed ? 1 : 0 };
+  }
   async addCollected({ posts, onlyRecords = false }) {
     check(Array.isArray(posts) && posts.length <= 10000, '수집 결과가 올바르지 않습니다.');
     const { items } = await this.db.snapshot();
@@ -409,6 +426,8 @@ export class VaultService {
     const item = items.find(i => i.id === id);
     if (!item || item.deletedAt !== null) return { saved: false };
     // 편집으로 직접 고친 칸(fc2.edited)은 재수집해도 그대로
+    // 못 찾았는데(보류) 직접 넣은 칸이 있으면 기존 그대로(다시 시도 시각만)
+    if (fc2.hold && item.fc2?.edited?.length) { item.fc2 = { ...item.fc2, checkedAt: fc2.checkedAt || Date.now() }; await this.db.commit({ items: [item] }); return { saved: true }; }
     const kept = item.fc2?.edited?.length && !fc2.hold ? Object.fromEntries(item.fc2.edited.map(k => [k, item.fc2[k]])) : null;
     item.fc2 = kept ? { ...fc2, ...kept, edited: item.fc2.edited } : fc2; item.updatedAt = Date.now();
     // 항목 제목이 비었거나 품번뿐이거나 품번 없이 FC2 제목만이면 'FC2PPV 번호 제목'(supjav 탭과 같은 모양)
