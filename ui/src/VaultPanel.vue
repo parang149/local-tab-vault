@@ -144,11 +144,11 @@ function fc2Rows(f: any): string[][] {
   if (!f) return []
   if (f.hold) return [['FC2DB', '보류 (fc2db·FC2 모두 없음, ⋮ 메뉴 FC2 재수집으로만 다시 확인)']]
   if (f.missing) return [['FC2DB', '정보 없음']]
-  return [['정보 출처', (({ fc2: 'FC2', javten: 'javten' } as Record<string, string>)[f.source || ''] || 'FC2DB') + (f.filledFrom === 'fc2' ? ' + FC2(빈 칸)' : f.filledFrom === 'javten' ? ' + javten(빈 칸)' : '')], ['판매일', f.date || ''], ['수록 시간', f.duration || ''], ['모자이크', f.mosaic || ''], ['판매자', f.seller?.name || ''], ['출연자', (f.actors || []).map((a: any) => a.name).join(', ')], ['판매원 품번', (f.makerCodes || []).reduce((m: any[], x: any) => { const o = m.find(y => y.code === x.code); if (o) { if (x.site) o.sites.push(x.site) } else m.push({ code: x.code, sites: x.site ? [x.site] : [] }); return m }, []).map((x: any) => x.sites.length ? `${x.code} (${x.sites.join('/')})` : x.code).join(', ')], ['FC2DB 태그', (f.tags || []).join(', ')]]
+  return [['정보 출처', (({ fc2: 'FC2', javten: 'javten' } as Record<string, string>)[f.source || ''] || 'FC2DB') + (f.filledFrom === 'fc2' ? ' + FC2(빈 칸)' : f.filledFrom === 'javten' ? ' + javten(빈 칸)' : '')], ['판매일', f.date || ''], ['수록 시간', f.duration || ''], ['모자이크', f.mosaic || ''], ['판매자', f.seller?.name || ''], ['출연자', (f.actors || []).map((a: any) => a.name).join(', ')], ['판매원 품번', (f.makerCodes || []).reduce((m: any[], x: any) => { const o = m.find(y => y.code === x.code); if (o) { if (x.site) o.sites.push(x.site) } else m.push({ code: x.code, sites: x.site ? [x.site] : [] }); return m }, []).map((x: any) => x.sites.length ? `${x.code} (${x.sites.join('/')})` : x.code).join(', ')], ['FC2DB 태그', (f.tags || []).join(', ')], ['FC2HUB 주소', f.javtenUrl || '']]
 }
 // FC2 품번이면 fc2db·FC2 작품 페이지 주소
 const fc2Links = (key?: string | null): string[][] => /^\d{6,10}$/.test(key || '') ? [['FC2DB 주소', `https://fc2db.net/work/${key}/`], ['FC2 주소', `https://adult.contents.fc2.com/article/${key}/`]] : []
-const LINK_ROWS = ['nyaa 주소', 'FC2DB 주소', 'FC2 주소']
+const LINK_ROWS = ['FC2HUB 주소', 'nyaa 주소', 'FC2DB 주소', 'FC2 주소']
 // 출연자·판매자 이름을 누르면 전체 탭·출처 전체에서 그 이름으로 검색
 const NAME_ROWS = ['출연자', '판매자', '판매원 품번', 'FC2DB 태그']
 function searchFor(name: string) { info.open = false; if (wide) section.value = 'library'; view.value = 'all'; source.value = 'all'; search.value = name.replace(/\s*\(.*\)$/, '') }

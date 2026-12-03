@@ -153,8 +153,8 @@ async function onCommand(cmd) {
       if (!doc.querySelector('base')) { const b = doc.createElement('base'); b.href = page.url; doc.head.append(b); }
       const p = parseJavten(doc, page.url, cmd.code);
       if (p.status !== 'ok') { void report({ status: 'missing', message: p.status === 'missing' ? `javten에 그 품번 작품이 없습니다 (${String(page.url).replace(/^https:\/\/[^/]+/, '').slice(0, 80)} · ${String(page.title).slice(0, 40)})` : `작품 정보를 읽지 못했습니다 (${p.status})` }); return; }
-      const r = await service.ready.then(() => service.run(() => service.fillFc2Code({ code: cmd.code, data: p.data, source: 'javten' })));
-      if (r.filled) { sync.flush(); refreshViews(); }
+      const r = await service.ready.then(() => service.run(() => service.fillFc2Code({ code: cmd.code, data: p.data, source: 'javten', url: page.url })));
+      if (r.found) { sync.flush(); refreshViews(); }
       void report({ status: r.found ? 'done' : 'missing', title: p.data.title, url: page.url, message: !r.found ? '보관함에 그 품번 항목이 없습니다.' : r.filled ? `빈 칸 ${r.filled}개 채움` : '바뀐 칸 없음' });
       return;
     }
