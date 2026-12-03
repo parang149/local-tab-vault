@@ -132,7 +132,7 @@ export class ServerSync {
     this.close(); this.setStatus('connecting');
     void this.catchUp().then(() => {
       if (!this.state?.enabled) return;
-      const source = this.source = new this.ES(this.state.url + '/events');
+      const source = this.source = new this.ES(this.state.url + '/events?' + new URLSearchParams({ client: this.state.clientId || '', name: this.state.name || '' }));
       source.addEventListener('vault', event => { if (Number(event.data) > (this.state.cursor || 0)) void this.serial(() => this.pull()).catch(e => this.failed(e)); });
       source.addEventListener('command', event => { try { this.onCommand(JSON.parse(event.data)); } catch { /* 잘못된 명령 무시 */ } });
       let opened = false;

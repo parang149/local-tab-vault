@@ -111,6 +111,7 @@ async function fc2One({ id }) {
 async function onCommand(cmd) {
   const javten = cmd?.kind === 'javten';
   if (!['supjav', 'javten'].includes(cmd?.kind) ||!/^[0-9a-f]{16}$/.test(cmd.id || '') || !FC2_KEY.test(cmd.code || '')) return;
+  if (cmd.target && cmd.target !== sync.state?.clientId) return; // 다른 PC로 보낸 명령
   const report = body => sync.request('POST', `/command/${cmd.id}`, body).catch(() => {});
   try { await sync.request('POST', `/command/${cmd.id}`, { status: 'running' }); } catch { return; } // 다른 확장이 맡음
   try { lock('collect'); } catch (e) { void report({ status: 'error', message: e.message }); return; }
