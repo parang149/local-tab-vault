@@ -436,6 +436,24 @@ export class VaultService {
     await this.db.commit({ items: [item] });
     return { saved: true };
   }
+  // 다른 사이트(javten) FC2 정보로 그 품번 항목의 빈 칸만 채움. 직접 고친 칸·있는 값은 그대로
+  async fillFc2Code({ code, data, source }) {
+    const { items } = await this.db.snapshot();
+    const item = items.find(i => i.deletedAt === null && i.codeKey === code);
+    if (!item) return { found: false, filled: 0 };
+    const old = item.fc2 && !item.fc2.hold && !item.fc2.missing ? item.fc2 : null;
+    const empty = v => Array.isArray(v) ? !v.length : v === null || v === undefined || v === '';
+    const base = old ? { ...old } : { ...(item.fc2?.edited?.length ? Object.fromEntries(item.fc2.edited.map(k => [k, item.fc2[k]])) : {}), source, v: 2, ...(item.fc2?.edited ? { edited: item.fc2.edited } : {}), ...(typeof item.fc2?.filled === 'boolean' ? { filled: item.fc2.filled } : {}) };
+    let filled = 0;
+    for (const [k, v] of Object.entries(data)) if (!empty(v) && empty(base[k]) && !(base.edited || []).includes(k)) { base[k] = v; filled++; }
+    if (!filled) return { found: true, filled: 0 };
+    if (old) base.filledFrom = source;
+    base.checkedAt = Date.now(); item.fc2 = base; item.updatedAt = Date.now();
+    const t = String(item.title || '').trim();
+    if (base.title && (!t || t === item.code || t === item.codeKey)) item.title = `FC2PPV ${code} ${base.title}`;
+    await this.db.commit({ items: [item] });
+    return { found: true, filled };
+  }
   async mutate({ ids, action, note, tags, status, fields, rating }) {
     check(Array.isArray(ids) && ids.length > 0 && ids.length <= 100000, '항목을 선택하세요.');
     const { items } = await this.db.snapshot(); const byId = new Map(items.map(i => [i.id,i]));

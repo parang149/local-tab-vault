@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { parseFc2db, parseFc2Page, Fc2Runner, workUrl, fc2Url } from '../extension/fc2db.js';
+import { parseFc2db, parseFc2Page, parseJavten, Fc2Runner, workUrl, fc2Url } from '../extension/fc2db.js';
 
 const doc = html => new JSDOM(html).window.document;
 // 실제 페이지(2026-11-30 사용자 저장)에서 필요한 부분만 줄인 것
@@ -67,4 +67,13 @@ test('fc2db without tags: fill empty fields from FC2, keep fc2db values', async 
   assert.deepEqual(r.data.tags, ['ハメ撮り', '素人']);
   assert.equal(r.data.seller.name, 'KING POWER D');
   assert.equal(r.data.filledFrom, 'fc2');
+});
+
+test('javten 작품 페이지(JSON-LD Movie)를 읽고 다른 품번 주소는 없음으로 본다', () => {
+  const html = `<html><head><title>作品</title><script type="application/ld+json">{"@type":"Movie","name":"夏の終わり","image":"https://javten.com/i/a.jpg","datePublished":"2020-11-08T00:00:00+09:00","duration":"PT61M","actor":["由香","杏奈",""],"genre":["素人","素人","中出し"],"director":"売り手"}</script></head><body></body></html>`;
+  const url = 'https://javten.com/video/571409/id1537619/x';
+  assert.deepEqual(parseJavten(doc(html), url, '1537619'), { status: 'ok', data: { title: '夏の終わり', date: '2020-11-08', duration: 'PT61M', seller: { name: '売り手', id: null },
+    actors: [{ name: '由香', id: null }, { name: '杏奈', id: null }], tags: ['素人', '中出し'], thumb: 'https://javten.com/i/a.jpg' } });
+  assert.equal(parseJavten(doc(html), 'https://javten.com/search?kw=1537619', '1537619').status, 'missing');
+  assert.equal(parseJavten(doc('<title>Just a moment...</title>'), url, '1537619').status, 'challenge');
 });

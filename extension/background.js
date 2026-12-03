@@ -3,7 +3,7 @@ import { VaultService } from './service.js';
 import { Collector, CollectorDB, currentTabLoader, listPage, postId, POST_META_SCRIPT, parsePostMeta, parseList, pickFc2Post, CHALLENGE_TITLE } from './collector.js';
 import { ServerSync } from './sync.js';
 import { FcNyaa } from './fcnyaa.js';
-import { Fc2Runner, FC2_KEY } from './fc2db.js';
+import { Fc2Runner, FC2_KEY, javtenSearchUrl, parseJavten } from './fc2db.js';
 const collector = new Collector(new CollectorDB());
 const fc2 = new Fc2Runner(browser);
 const pages = ['ui/sidebar.html', 'ui/manager.html'].map(p => browser.runtime.getURL(p));
@@ -109,14 +109,15 @@ async function fc2One({ id }) {
 }
 // WEBUI 명령(서버 SSE): supjav에서 FC2 품번 검색 → 맞는 최신 글을 그 항목에 빈 칸만 채움. 여러 PC 중 먼저 맡은 하나만.
 async function onCommand(cmd) {
-  if (cmd?.kind !== 'supjav' || !/^[0-9a-f]{16}$/.test(cmd.id || '') || !FC2_KEY.test(cmd.code || '')) return;
+  const javten = cmd?.kind === 'javten';
+  if (!['supjav', 'javten'].includes(cmd?.kind) ||!/^[0-9a-f]{16}$/.test(cmd.id || '') || !FC2_KEY.test(cmd.code || '')) return;
   const report = body => sync.request('POST', `/command/${cmd.id}`, body).catch(() => {});
   try { await sync.request('POST', `/command/${cmd.id}`, { status: 'running' }); } catch { return; } // 다른 확장이 맡음
   try { lock('collect'); } catch (e) { void report({ status: 'error', message: e.message }); return; }
   let tab = null, keep = false;
   try {
     tab = await browser.tabs.create({ url: 'about:blank', active: false });
-    const url = `https://supjav.com/ja/?s=${cmd.code}`;
+    const url = javten ? javtenSearchUrl(cmd.code) : `https://supjav.com/ja/?s=${cmd.code}`;
     const loaded = new Promise((resolve, reject) => {
       const done = (fn, v) => { clearTimeout(timer); browser.tabs.onUpdated.removeListener(up); browser.tabs.onRemoved.removeListener(rm); fn(v); };
       const up = (id, ch, t) => { if (id === tab.id && ch.status === 'complete' && t?.url && t.url !== 'about:blank') done(resolve); };
@@ -125,7 +126,7 @@ async function onCommand(cmd) {
       browser.tabs.onUpdated.addListener(up); browser.tabs.onRemoved.addListener(rm);
     });
     await browser.tabs.update(tab.id, { url }); await loaded;
-    const read = async () => (await browser.tabs.executeScript(tab.id, { code: '({ title: document.title, html: document.documentElement.outerHTML })' }))[0] || { title: '', html: '' };
+    const read = async () => (await browser.tabs.executeScript(tab.id, { code: '({ title: document.title, url: location.href, html: document.documentElement.outerHTML })' }))[0] || { title: '', url: '', html: '' };
     let page = await read();
     if (CHALLENGE_TITLE.test(page.title)) {
       void browser.tabs.update(tab.id, { active: true }).catch(() => {}); void browser.windows.update(tab.windowId, { focused: true }).catch(() => {});
@@ -134,6 +135,16 @@ async function onCommand(cmd) {
       while (CHALLENGE_TITLE.test(page.title) && Date.now() < until) { await new Promise(r => setTimeout(r, 1000)); try { page = await read(); } catch { /* 이동 중 */ } }
       if (CHALLENGE_TITLE.test(page.title)) { keep = true; throw new Error('Cloudflare 확인 시간 초과'); }
       await new Promise(r => setTimeout(r, 500)); page = await read();
+    }
+    if (javten) {
+      const doc = new DOMParser().parseFromString(page.html, 'text/html');
+      if (!doc.querySelector('base')) { const b = doc.createElement('base'); b.href = page.url; doc.head.append(b); }
+      const p = parseJavten(doc, page.url, cmd.code);
+      if (p.status !== 'ok') { void report({ status: 'missing', message: p.status === 'missing' ? 'javten에 그 품번 작품이 없습니다.' : '작품 정보를 읽지 못했습니다.' }); return; }
+      const r = await service.ready.then(() => service.run(() => service.fillFc2Code({ code: cmd.code, data: p.data, source: 'javten' })));
+      if (r.filled) { sync.flush(); refreshViews(); }
+      void report({ status: r.found ? 'done' : 'missing', title: p.data.title, url: page.url, message: !r.found ? '보관함에 그 품번 항목이 없습니다.' : r.filled ? `빈 칸 ${r.filled}개 채움` : '바뀐 칸 없음' });
+      return;
     }
     const post = pickFc2Post(parseList(new DOMParser().parseFromString(page.html, 'text/html')), cmd.code);
     if (!post) { void report({ status: 'missing', message: '검색 결과에 FC2 글이 없습니다.' }); return; }

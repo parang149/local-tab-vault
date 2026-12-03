@@ -147,3 +147,24 @@ export class Fc2Runner {
     } finally { this.running = false; this.stopRequested = false; }
   }
 }
+
+// javten.com(MetaTube FC2HUB와 같은 사이트): search?kw=품번 → /video/{번호}/id{품번}/… 로 넘어감. 작품 정보는 JSON-LD(Movie)
+export const javtenSearchUrl = code => `https://javten.com/search?kw=${code}`;
+const names = v => (Array.isArray(v) ? v : v ? [v] : []).map(x => String(typeof x === 'object' ? x?.name || '' : x).trim()).filter(Boolean);
+export function parseJavten(doc, url, code) {
+  if (CHALLENGE.test(String(doc.title || ''))) return { status: 'challenge' };
+  if (!new RegExp(`/video/[0-9]+/id${code}(/|$)`).test(String(url || ''))) return { status: 'missing' };
+  let m = null;
+  for (const s of doc.querySelectorAll('script[type="application/ld+json"]')) {
+    try { const j = JSON.parse(s.textContent); for (const v of Array.isArray(j) ? j : [j]) if (v?.['@type'] === 'Movie') m = v; } catch { /* 다른 스크립트 */ }
+  }
+  if (!m) return { status: 'unknown' };
+  const img = typeof m.image === 'object' ? m.image?.url : m.image;
+  const thumb = img || doc.querySelector('a[data-fancybox="gallery"]')?.href || null;
+  const seller = names(m.director)[0];
+  return { status: 'ok', data: {
+    title: String(m.name || '').trim() || null, date: String(m.datePublished || '').slice(0, 10) || null, duration: m.duration || null,
+    seller: seller ? { name: seller, id: null } : null, actors: names(m.actor).map(name => ({ name, id: null })), tags: [...new Set(names(m.genre))],
+    thumb: /^https:\/\//.test(thumb || '') ? thumb : null,
+  } };
+}
