@@ -148,6 +148,7 @@ function fc2Rows(f: any): string[][] {
 }
 // FC2 품번이면 fc2db·FC2 작품 페이지 주소
 const fc2Links = (key?: string | null): string[][] => /^\d{6,10}$/.test(key || '') ? [['FC2DB 주소', `https://fc2db.net/work/${key}/`], ['FC2 주소', `https://adult.contents.fc2.com/article/${key}/`]] : []
+const linkText = (k: string, u: string, i: number, n: number) => k === '다른 주소' ? (() => { try { return new URL(u).hostname } catch { return u.slice(0, 30) } })() : n > 1 ? `열기 ${i + 1}` : '새 탭에서 열기'
 const LINK_ROWS = ['FC2HUB 주소', '다른 주소', 'nyaa 주소', 'FC2DB 주소', 'FC2 주소']
 // 출연자·판매자 이름을 누르면 전체 탭·출처 전체에서 그 이름으로 검색
 const NAME_ROWS = ['출연자', '판매자', '판매원 품번', 'FC2DB 태그']
@@ -645,10 +646,10 @@ ${item.url}`"
       <template #body>
         <div v-if="info.item" class="flex flex-col gap-3 text-sm">
           <img v-if="thumbOf(info.item)" :src="thumbOf(info.item)" alt="" referrerpolicy="no-referrer" class="w-full rounded-md bg-accented object-contain" />
-          <a :href="info.item.url" target="_blank" rel="noreferrer noopener" class="break-all text-primary hover:underline after:content-['_↗'] after:text-xs">{{ info.item.url }}</a>
+          <a :href="info.item.url" target="_blank" rel="noreferrer noopener" class="break-all text-primary hover:underline after:content-['_↗'] after:text-xs" :title="info.item.url">새 탭에서 열기</a>
           <StarRating :model-value="(info.item as any).rating ?? null" label="별점" @update:model-value="rate" />
           <dl class="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5">
-            <template v-for="r in detailRows" :key="r[0]"><dt class="text-muted">{{ r[0] }}</dt><dd class="break-words whitespace-pre-wrap"><template v-if="LINK_ROWS.includes(r[0])"><a v-for="u in r[1].split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="block text-primary hover:underline after:content-['_↗'] after:text-xs">{{ u }}</a></template><template v-else-if="NAME_ROWS.includes(r[0])"><button v-for="n in r[1].split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ r[1] }}</template></dd></template>
+            <template v-for="r in detailRows" :key="r[0]"><dt class="text-muted">{{ r[0] }}</dt><dd class="break-words whitespace-pre-wrap"><template v-if="LINK_ROWS.includes(r[0])"><a v-for="(u, ui) in r[1].split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="inline-block mr-3 text-primary hover:underline after:content-['_↗'] after:text-xs" :title="u">{{ linkText(r[0], u, ui, r[1].split('\n').length) }}</a></template><template v-else-if="NAME_ROWS.includes(r[0])"><button v-for="n in r[1].split(', ')" :key="n" type="button" class="mr-2 text-primary hover:underline" :title="`전체에서 ${n} 검색`" @click="searchFor(n)">{{ n }}</button></template><template v-else>{{ r[1] }}</template></dd></template>
             <dt class="text-muted">품번</dt>
             <dd class="flex flex-wrap items-center gap-2">
               <span class="font-mono">{{ (info.item as any).code || '(없음)' }}</span>
