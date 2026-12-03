@@ -72,7 +72,7 @@ test('fc2db without tags: fill empty fields from FC2, keep fc2db values', async 
 test('javten 작품 페이지(JSON-LD Movie)를 읽고 다른 품번 주소는 없음으로 본다', () => {
   const html = `<html><head><title>作品</title><script type="application/ld+json">{"@type":"Movie","name":"夏の終わり","image":"https://javten.com/i/a.jpg","datePublished":"2020-11-08T00:00:00+09:00","duration":"PT61M","actor":["由香","杏奈",""],"genre":["素人","素人","中出し"],"director":"売り手"}</script></head><body></body></html>`;
   const url = 'https://javten.com/video/571409/id1537619/x';
-  assert.deepEqual(parseJavten(doc(html), url, '1537619'), { status: 'ok', data: { title: '夏の終わり', date: '2020-11-08', duration: 'PT61M', seller: { name: '売り手', id: null },
+  assert.deepEqual(parseJavten(doc(html), url, '1537619'), { status: 'ok', data: { title: '夏の終わり', date: '2020-11-08', duration: '61:00', seller: { name: '売り手', id: null },
     actors: [{ name: '由香', id: null }, { name: '杏奈', id: null }], tags: ['素人', '中出し'], thumb: 'https://javten.com/i/a.jpg' } });
   assert.equal(parseJavten(doc(html), 'https://javten.com/search?kw=1537619', '1537619').status, 'missing');
   assert.equal(parseJavten(doc('<title>Just a moment...</title>'), url, '1537619').status, 'challenge');

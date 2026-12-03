@@ -5,6 +5,7 @@ export const FC2_KEY = /^\d{6,10}$/;
 export const workUrl = code => `https://fc2db.net/work/${code}/`;
 export const isFc2dbUrl = url => /^https:\/\/(www\.)?fc2db\.net\//i.test(url || '');
 const CHALLENGE = /one moment|just a moment|しばらくお待ちください|잠시만/i;
+export const fmtDuration = (v) => { const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.\d+)?S)?$/i.exec(String(v || '').trim()); if (!m || !(m[1] || m[2] || m[3])) return v || ''; const h = +(m[1] || 0), mi = +(m[2] || 0), s = +(m[3] || 0), p = (n) => String(n).padStart(2, '0'); return h ? `${h}:${p(mi)}:${p(s)}` : `${mi}:${p(s)}` }
 const idOf = url => (/\/(?:actress|seller)\/(\d+)/.exec(url || '') || [])[1] || null;
 
 // 페이지(문서)에서 정보 읽기 → { status: 'ok' | 'missing' | 'challenge' | 'unknown', data }
@@ -36,7 +37,7 @@ export function parseFc2db(doc) {
   const data = {
     title: title.replace(/\s*[–-]\s*FC2DB\s*$/, '').trim() || null,
     date: video?.uploadDate || table['販売日'] || null,
-    duration: video?.duration || table['収録時間'] || null,
+    duration: fmtDuration(video?.duration || table['収録時間'] || '') || null,
     mosaic: table['モザイク'] || null,
     seller: pub?.name ? { name: String(pub.name), id: idOf(pub.url) } : (table['作品販売者'] ? { name: table['作品販売者'], id: null } : null),
     actors, makerCodes, tags, v: 2,
@@ -163,7 +164,7 @@ export function parseJavten(doc, url, code) {
   const thumb = img || doc.querySelector('a[data-fancybox="gallery"]')?.href || null;
   const seller = names(m.director)[0];
   return { status: 'ok', data: {
-    title: String(m.name || '').trim() || null, date: String(m.datePublished || '').slice(0, 10) || null, duration: m.duration || null,
+    title: String(m.name || '').trim() || null, date: String(m.datePublished || '').slice(0, 10) || null, duration: fmtDuration(m.duration) || null,
     seller: seller ? { name: seller, id: null } : null, actors: names(m.actor).map(name => ({ name, id: null })), tags: [...new Set(names(m.genre))],
     thumb: /^https:\/\//.test(thumb || '') ? thumb : null,
   } };
