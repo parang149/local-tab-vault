@@ -86,7 +86,7 @@ function submit() {
     <template #body>
       <form class="item-edit" @submit.prevent="submit">
         <h4>기본</h4>
-        <label>제목<UInput v-model="f.title" maxlength="2000" /></label>
+        <label>제목<UInput v-model="f.title" maxlength="2000" /><small v-if="isFc2" class="text-muted">항목 제목입니다. FC2 작품 제목은 아래 'FC2 제목' 칸에</small></label>
         <div class="row">
           <label>상태<USelect v-model="f.status" :items="STATUS" class="w-32" /></label>
           <label class="grow">품번 <small class="text-muted">비우면 제목에서 자동 (지금 {{ item?.code || '없음' }})</small><UInput v-model="f.code" maxlength="100" placeholder="직접 지정" /></label>
