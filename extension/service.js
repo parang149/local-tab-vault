@@ -1,4 +1,5 @@
 import { extractCode, codeKey, applyCode } from './code.js';
+import { mergeFc2 } from './fc2merge.js';
 import { STATUSES, check, source, sourceKey, sameTab, newItem, queryItems, validateBackup, restricted, newestCompare } from './model.js';
 import { POST_META_SCRIPT, parsePostMeta, fillSupjav, applyListPost, postId } from './collector.js';
 
@@ -432,8 +433,10 @@ export class VaultService {
     // 편집으로 직접 고친 칸(fc2.edited)은 재수집해도 그대로
     // 못 찾았는데(보류) 직접 넣은 칸이 있으면 기존 그대로(다시 시도 시각만)
     if (fc2.hold && item.fc2?.edited?.length) { item.fc2 = { ...item.fc2, checkedAt: fc2.checkedAt || Date.now() }; await this.db.commit({ items: [item] }); return { saved: true }; }
-    const kept = item.fc2?.edited?.length && !fc2.hold ? Object.fromEntries(item.fc2.edited.map(k => [k, item.fc2[k]])) : null;
-    item.fc2 = kept ? { ...fc2, ...kept, edited: item.fc2.edited } : fc2; item.updatedAt = Date.now();
+    // 보류가 아니면 기존 정보와 출처별로 합침(출연자·태그·판매자 이름은 모두 남김)
+    if (fc2.hold) item.fc2 = fc2;
+    else { const { filledFrom, source, ...data } = fc2; item.fc2 = { ...mergeFc2(item.fc2, [[source || 'fc2db', data]]), checkedAt: fc2.checkedAt || Date.now() }; }
+    item.updatedAt = Date.now();
     // 항목 제목이 비었거나 품번뿐이거나 품번 없이 FC2 제목만이면 'FC2PPV 번호 제목'(supjav 탭과 같은 모양)
     const t = String(item.title || '').trim();
     if (fc2?.title && /^\d{6,10}$/.test(item.codeKey || '') && (!t || t === item.code || t === item.codeKey || t === fc2.title)) item.title = `FC2PPV ${item.codeKey} ${fc2.title}`;
@@ -449,13 +452,14 @@ export class VaultService {
     const empty = v => Array.isArray(v) ? !v.length : v === null || v === undefined || v === '';
     const base = old ? { ...old } : { ...(item.fc2?.edited?.length ? Object.fromEntries(item.fc2.edited.map(k => [k, item.fc2[k]])) : {}), source, v: 2, ...(item.fc2?.edited ? { edited: item.fc2.edited } : {}), ...(typeof item.fc2?.filled === 'boolean' ? { filled: item.fc2.filled } : {}) };
     let filled = 0;
-    for (const [k, v] of Object.entries(data)) if (!empty(v) && empty(base[k]) && !(base.edited || []).includes(k)) { base[k] = v; filled++; }
-    const urlNew = !!url && base.javtenUrl !== url; if (url) base.javtenUrl = url;
-    if (!filled && !urlNew) return { found: true, filled: 0 };
-    if (old && filled) base.filledFrom = source;
-    base.checkedAt = Date.now(); item.fc2 = base; item.updatedAt = Date.now();
+    for (const [k, v] of Object.entries(data)) if (!empty(v) && empty(base[k]) && !(base.edited || []).includes(k)) filled++;
+    const merged = mergeFc2(base, [[source, data]]);
+    const changed = JSON.stringify(merged) !== JSON.stringify(base);
+    const urlNew = !!url && merged.javtenUrl !== url; if (url) merged.javtenUrl = url;
+    if (!changed && !urlNew) return { found: true, filled: 0 };
+    merged.checkedAt = Date.now(); item.fc2 = merged; item.updatedAt = Date.now(); const base2 = merged;
     const t = String(item.title || '').trim();
-    if (base.title && (!t || t === item.code || t === item.codeKey)) item.title = `FC2PPV ${code} ${base.title}`;
+    if (base2.title && (!t || t === item.code || t === item.codeKey)) item.title = `FC2PPV ${code} ${base2.title}`;
     await this.db.commit({ items: [item] });
     return { found: true, filled };
   }
