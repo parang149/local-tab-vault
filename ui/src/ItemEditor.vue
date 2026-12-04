@@ -6,8 +6,8 @@ import SuggestInput from './SuggestInput.vue'
 import type { SuggestLists } from './suggest'
 
 type Fc2 = Record<string, any>
-type Item = { id: string; title?: string; status?: string; note?: string; tags?: string[]; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
-const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null }>()
+type Item = { id: string; supjav?: { thumb?: string } | null; title?: string; status?: string; note?: string; tags?: string[]; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
+const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null; imgSrc?: (u: string) => string }>()
 const sg = computed(() => props.suggest || null)
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ save: [fields: Record<string, any>] }>()
@@ -18,6 +18,29 @@ const makerText = (m: any[] = []) => m.map(x => x.site ? `${x.code} (${x.site})`
 const f = reactive({ title: '', status: 'unread', note: '', tags: '', code: '', filled: false,
   fTitle: '', date: '', duration: '', mosaic: '', seller: '', label: '', series: '', homepage: '', actors: '', makers: '', fTags: '', thumb: '' })
 let base = ''
+// 칸마다 잠금(자물쇠) = 작품 정보 edited: 잠근 칸은 수집이 바꾸지 않음. 칸을 고치면 자동으로 잠금
+const locks = reactive(new Set<string>())
+let baseLocks = ''
+const lk = (k: string) => locks.has(k)
+const toggle = (k: string) => { if (locks.has(k)) locks.delete(k); else locks.add(k) }
+const K = computed(() => ({ seller: isFc2.value ? 'seller' : 'maker', tags: isFc2.value ? 'tags' : 'genres' }))
+// 모자이크: あり / なし / 비움(USelect는 빈 값을 못 써서 '-')
+const mosaicItems = computed(() => [{ label: '비움', value: '-' }, { label: 'あり', value: 'あり' }, { label: 'なし', value: 'なし' }, ...(f.mosaic && !['あり', 'なし'].includes(f.mosaic) ? [{ label: f.mosaic, value: f.mosaic }] : [])])
+const mosaicSel = computed({ get: () => f.mosaic || '-', set: (v: string) => { f.mosaic = v === '-' ? '' : v } })
+// 썸네일 고르기: 출처별로 모아 둔 주소(fc2.thumbs) + 지금 썸네일 + supjav·MetaTube
+const SRC: Record<string, string> = { fc2db: 'FC2DB', paipancon: 'paipancon', fc2: 'FC2(MetaTube·공식)', javten: 'FC2HUB', supjav: 'supjav', metatube: 'MetaTube', now: '지금 썸네일' }
+const thumbs = computed(() => {
+  const i = props.item; if (!i) return []
+  const c = infoOf(i) || {}; const out: { src: string; url: string }[] = []
+  const add = (src: string, u: any) => { if (typeof u === 'string' && /^https?:\/\/|^\//.test(u.trim()) && !out.some(o => o.url === u.trim())) out.push({ src, url: u.trim() }) }
+  for (const [k, u] of Object.entries(c.thumbs || {})) add(k, u)
+  add('now', c.thumb); add('supjav', i.supjav?.thumb)
+  if (!isFc2.value) { add('metatube', i.meta?.thumb); add('metatube', i.meta?.cover) }
+  return out
+})
+const pickOpen = reactive({ v: false })
+const show = (u: string) => props.imgSrc ? props.imgSrc(u) : u
+function pick(u: string) { f.thumb = u; pickOpen.v = false }
 const isFc2 = computed(() => /^\d{6,10}$/.test(props.item?.codeKey || '') || !!props.item?.fc2)
 // 작품 정보 칸: FC2 품번은 fc2, 그 밖(MetaTube)은 meta
 const field = computed(() => isFc2.value ? 'fc2' : 'meta')
@@ -34,6 +57,8 @@ watch(() => [open.value, props.item] as const, ([o, i]) => {
     actors: (c.actors || []).map((a: any) => typeof a === 'string' ? a : a.name).join(', '), makers: makerText(c.makerCodes),
     fTags: ((fc2 ? c.tags : c.genres) || []).join(', '), thumb: c.thumb || '' })
   base = JSON.stringify(f)
+  locks.clear(); for (const k of (raw?.edited || [])) locks.add(k); baseLocks = [...locks].sort().join()
+  pickOpen.v = false
 }, { immediate: true })
 const hasInfo = computed(() => isFc2.value || !!props.item?.codeKey)
 const held = computed(() => { const r = props.item && infoOf(props.item); return !!r && !usable(r) })
@@ -52,8 +77,8 @@ function submit() {
     const fc2 = isFc2.value
     const old = usable(infoOf(i)) || {}
     const next: Fc2 = { ...old }
-    const edited = new Set<string>(old.edited || [])
-    let changed = false
+    const edited = new Set<string>(locks)
+    let changed = [...locks].sort().join() !== baseLocks
     const set = (k: string, v: any, ch: boolean) => { if (ch) { next[k] = v; edited.add(k); changed = true } }
     set('title', f.fTitle.trim() || null, f.fTitle !== b.fTitle)
     set('date', f.date.trim() || null, f.date !== b.date)
@@ -72,7 +97,7 @@ function submit() {
     set('thumb', f.thumb.trim() || null, f.thumb !== b.thumb)
     if (f.filled !== b.filled) { next.filled = f.filled; if (!f.filled) delete next.checkedAt; changed = true }
     if (changed) {
-      next.edited = [...edited]
+      next.edited = [...edited]; if (!next.edited.length) delete next.edited
       if (fc2) next.v ??= 2
       out[field.value] = next
     }
@@ -94,25 +119,31 @@ function submit() {
         <label>태그 <small class="text-muted">쉼표로 구분</small><SuggestInput v-model="f.tags" multi :items="sg?.tags" /></label>
         <label>메모<UTextarea v-model="f.note" :rows="2" autoresize /></label>
         <template v-if="hasInfo">
-          <h4>{{ isFc2 ? 'FC2 정보' : '작품 정보' }} <small class="text-muted">직접 고친 칸은 재수집해도 그대로</small></h4>
+          <h4>{{ isFc2 ? 'FC2 정보' : '작품 정보' }} <small class="text-muted">🔒 잠근 칸은 수집이 바꾸지 않음 (고친 칸은 자동으로 잠김)</small></h4>
           <label class="checkbox"><USwitch v-model="f.filled" />DB 정보 채워짐 <small class="text-muted">{{ f.filled ? "'DB 정보 없음'에서 빠지고 다시 가져오지 않음" : "'DB 정보 없음'에 나오고 다음 수집 때 다시 가져옴" }}</small></label>
           <small v-if="held" class="text-muted">지금은 정보 없음(보류·못 찾음)입니다. 칸에 넣으면 그 값으로 정보를 만듭니다.</small>
-          <label>{{ isFc2 ? 'FC2 제목' : '작품 제목' }}<UInput v-model="f.fTitle" maxlength="500" /></label>
+          <label><span class="lab">{{ isFc2 ? 'FC2 제목' : '작품 제목' }}<UButton type="button" size="xs" variant="ghost" :color="lk('title') ? 'primary' : 'neutral'" :icon="lk('title') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('title') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('title')" /></span><UInput v-model="f.fTitle" maxlength="500" /></label>
           <div class="row">
-            <label>판매일<UInput v-model="f.date" placeholder="2026-09-10" class="w-36" /></label>
-            <label>수록 시간<UInput v-model="f.duration" placeholder="44:42" class="w-28" /></label>
-            <label>모자이크<UInput v-model="f.mosaic" class="w-24" /></label>
+            <label><span class="lab">판매일<UButton type="button" size="xs" variant="ghost" :color="lk('date') ? 'primary' : 'neutral'" :icon="lk('date') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('date') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('date')" /></span><UInput v-model="f.date" placeholder="2026-09-10" class="w-36" /></label>
+            <label><span class="lab">수록 시간<UButton type="button" size="xs" variant="ghost" :color="lk('duration') ? 'primary' : 'neutral'" :icon="lk('duration') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('duration') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('duration')" /></span><UInput v-model="f.duration" placeholder="44:42" class="w-28" /></label>
+            <label><span class="lab">모자이크<UButton type="button" size="xs" variant="ghost" :color="lk('mosaic') ? 'primary' : 'neutral'" :icon="lk('mosaic') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('mosaic') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('mosaic')" /></span><USelect v-model="mosaicSel" :items="mosaicItems" class="w-28" /></label>
           </div>
-          <label>{{ isFc2 ? '판매자' : '메이커' }}<SuggestInput v-model="f.seller" maxlength="200" :items="sg?.sellers" /></label>
+          <label><span class="lab">{{ isFc2 ? '판매자' : '메이커' }}<UButton type="button" size="xs" variant="ghost" :color="lk(K.seller) ? 'primary' : 'neutral'" :icon="lk(K.seller) ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk(K.seller) ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle(K.seller)" /></span><SuggestInput v-model="f.seller" maxlength="200" :items="sg?.sellers" /></label>
           <div v-if="!isFc2" class="row">
-            <label class="grow">레이블<SuggestInput v-model="f.label" maxlength="200" :items="sg?.labels" /></label>
-            <label class="grow">시리즈<SuggestInput v-model="f.series" maxlength="200" :items="sg?.series" /></label>
+            <label class="grow"><span class="lab">레이블<UButton type="button" size="xs" variant="ghost" :color="lk('label') ? 'primary' : 'neutral'" :icon="lk('label') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('label') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('label')" /></span><SuggestInput v-model="f.label" maxlength="200" :items="sg?.labels" /></label>
+            <label class="grow"><span class="lab">시리즈<UButton type="button" size="xs" variant="ghost" :color="lk('series') ? 'primary' : 'neutral'" :icon="lk('series') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('series') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('series')" /></span><SuggestInput v-model="f.series" maxlength="200" :items="sg?.series" /></label>
           </div>
-          <label>출연자 <small class="text-muted">쉼표로 구분</small><SuggestInput v-model="f.actors" multi :items="sg?.actors" /></label>
-          <label>판매원 품번 <small class="text-muted">쉼표로 구분, 예: MFCS-213 (DMM)</small><UInput v-model="f.makers" /></label>
-          <label>{{ isFc2 ? 'FC2 태그' : '장르' }} <small class="text-muted">쉼표로 구분</small><SuggestInput v-model="f.fTags" multi :items="sg?.fTags" /></label>
-          <label>썸네일 주소<UInput v-model="f.thumb" maxlength="500" placeholder="https://…" /></label>
-          <label v-if="!isFc2">작품 페이지 주소<UInput v-model="f.homepage" maxlength="500" placeholder="https://…" /></label>
+          <label><span class="lab">출연자<UButton type="button" size="xs" variant="ghost" :color="lk('actors') ? 'primary' : 'neutral'" :icon="lk('actors') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('actors') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('actors')" /><small class="text-muted">쉼표로 구분</small></span><SuggestInput v-model="f.actors" multi :items="sg?.actors" /></label>
+          <label><span class="lab">판매원 품번<UButton type="button" size="xs" variant="ghost" :color="lk('makerCodes') ? 'primary' : 'neutral'" :icon="lk('makerCodes') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('makerCodes') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('makerCodes')" /><small class="text-muted">쉼표로 구분, 예: MFCS-213 (DMM)</small></span><UInput v-model="f.makers" /></label>
+          <label><span class="lab">{{ isFc2 ? 'FC2 태그' : '장르' }}<UButton type="button" size="xs" variant="ghost" :color="lk(K.tags) ? 'primary' : 'neutral'" :icon="lk(K.tags) ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk(K.tags) ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle(K.tags)" /><small class="text-muted">쉼표로 구분</small></span><SuggestInput v-model="f.fTags" multi :items="sg?.fTags" /></label>
+          <div class="thumb-edit">
+            <button v-if="f.thumb" type="button" class="thumb-now" title="눌러서 다른 출처 썸네일 고르기" @click="pickOpen.v = !pickOpen.v"><img :src="show(f.thumb)" alt="" referrerpolicy="no-referrer" /></button>
+            <label class="grow"><span class="lab">썸네일 주소<UButton type="button" size="xs" variant="ghost" :color="lk('thumb') ? 'primary' : 'neutral'" :icon="lk('thumb') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('thumb') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('thumb')" /><UButton v-if="thumbs.length" type="button" size="xs" variant="soft" color="neutral" @click.prevent="pickOpen.v = !pickOpen.v">출처별 고르기 ({{ thumbs.length }})</UButton></span><UInput v-model="f.thumb" maxlength="500" placeholder="https://…" /></label>
+          </div>
+          <div v-if="pickOpen.v" class="thumb-pick">
+            <button v-for="t in thumbs" :key="t.url" type="button" :class="{ on: t.url === f.thumb }" :title="t.url" @click="pick(t.url)"><img :src="show(t.url)" alt="" referrerpolicy="no-referrer" loading="lazy" /><span>{{ SRC[t.src] || t.src }}</span></button>
+          </div>
+          <label v-if="!isFc2"><span class="lab">작품 페이지 주소<UButton type="button" size="xs" variant="ghost" :color="lk('homepage') ? 'primary' : 'neutral'" :icon="lk('homepage') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('homepage') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('homepage')" /></span><UInput v-model="f.homepage" maxlength="500" placeholder="https://…" /></label>
         </template>
         <div class="actions">
           <UButton type="button" variant="ghost" color="neutral" @click="open = false">취소</UButton>
@@ -131,4 +162,12 @@ function submit() {
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
 .grow{flex:1;min-width:180px}
 .actions{display:flex;justify-content:flex-end;gap:8px}
+.lab{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+.lock{padding:2px}
+.thumb-edit{display:flex;gap:10px;align-items:end}
+.thumb-now{flex:none;width:96px;border-radius:6px;overflow:hidden;border:1px solid var(--ui-border)}
+.thumb-now img,.thumb-pick img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+.thumb-pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.thumb-pick button{display:grid;gap:2px;font-size:.75rem;text-align:center;border:2px solid transparent;border-radius:6px;overflow:hidden;padding-bottom:2px}
+.thumb-pick button.on{border-color:var(--ui-primary)}
 </style>

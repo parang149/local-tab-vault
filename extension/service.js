@@ -453,7 +453,7 @@ export class VaultService {
     const base = old ? { ...old } : { ...(item.fc2?.edited?.length ? Object.fromEntries(item.fc2.edited.map(k => [k, item.fc2[k]])) : {}), source, v: 2, ...(item.fc2?.edited ? { edited: item.fc2.edited } : {}), ...(typeof item.fc2?.filled === 'boolean' ? { filled: item.fc2.filled } : {}) };
     let filled = 0;
     for (const [k, v] of Object.entries(data)) if (!empty(v) && empty(base[k]) && !(base.edited || []).includes(k)) filled++;
-    const merged = mergeFc2(base, [[source, data]]);
+    const merged = mergeFc2(base, [[source, data]], { fill: !!old });
     const changed = JSON.stringify(merged) !== JSON.stringify(base);
     const urlNew = !!url && merged.javtenUrl !== url; if (url) merged.javtenUrl = url;
     if (!changed && !urlNew) return { found: true, filled: 0 };
