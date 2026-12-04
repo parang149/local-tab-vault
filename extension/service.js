@@ -10,7 +10,11 @@ const SUPJAV_LIST = /^https:\/\/supjav\.com\/(?:[a-z]{2}\/)?category\//i;
 // 편집 창(ItemEditor) 저장: 제목·상태·메모·태그·품번 직접 지정·FC2 정보(docs/edit-plan.md). 품번 칸은 db.commit이 다시 계산
 function applyEdit(i, f, now) {
   const str = (v, n) => typeof v === 'string' && v.length <= n;
-  if ('title' in f) { check(str(f.title, 2000), '제목을 확인하세요.'); i.title = f.title; }
+  if ('title' in f) {
+    check(str(f.title, 2000), '제목을 확인하세요.'); i.title = f.title;
+    // 제목만 바꿔 품번이 비게 되면 원래 품번을 직접 지정으로 유지(파일과 연결이 끊기지 않게)
+    if (!('codeManual' in f) && !i.codeManual && i.code && !extractCode(f.title, { general: /supjav\.com/.test(i.url || '') })) i.codeManual = i.code;
+  }
   if ('status' in f) { check(Object.hasOwn(STATUSES, f.status), '상태를 확인하세요.'); if (f.status === 'done' && i.status !== 'done') i.completedAt = now; i.status = f.status; }
   if ('note' in f) { check(str(f.note, 100000), '메모를 확인하세요.'); i.note = f.note; }
   if ('tags' in f) { check(Array.isArray(f.tags) && f.tags.length <= 100 && f.tags.every(t => str(t, 200)), '태그를 확인하세요.'); i.tags = [...new Set(f.tags)]; }

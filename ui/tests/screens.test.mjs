@@ -30,6 +30,7 @@ async function compile(rel) {
   code = code.replace(/from '(\.[^']+)'/g, (_, p) => {
     if (p.endsWith('rpc')) return `from '${new URL('rpc.mjs', OUT).href}'`
     if (p === './rating-filter') return `from '${new URL('rating-filter.mjs', OUT).href}'`
+    if (p === './suggest') return `from '${new URL('suggest.mjs', OUT).href}'`
     if (p.endsWith('.vue')) return `from '${new URL(p.slice(2).replace(/\//g, '_') + '.mjs', OUT).href}'`
     return `from '${new URL(p, file).href}'`
   })
@@ -38,6 +39,7 @@ async function compile(rel) {
   return (await import(out.href)).default
 }
 await writeFile(new URL('rating-filter.mjs', OUT), ts.transpileModule(await readFile(new URL('rating-filter.ts', SRC), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText)
+await writeFile(new URL('suggest.mjs', OUT), ts.transpileModule(await readFile(new URL('suggest.ts', SRC), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText)
 await writeFile(new URL('rpc.mjs', OUT), ts.transpileModule(await readFile(new URL('rpc.ts', SRC), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText)
 
 // Nuxt UI 대역 부품

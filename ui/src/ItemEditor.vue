@@ -2,10 +2,13 @@
 // 보관함 항목 편집 창(docs/edit-plan.md). WEBUI와 확장(firefox-extension/ui/src/ItemEditor.vue)이 같은 파일을 씀.
 // 저장은 부모가 함: save(바뀐 칸) — title·status·note·tags·codeManual·fc2 또는 meta(통째, 직접 고친 칸은 edited, 'DB 정보 채워짐'은 filled)
 import { computed, reactive, watch } from 'vue'
+import SuggestInput from './SuggestInput.vue'
+import type { SuggestLists } from './suggest'
 
 type Fc2 = Record<string, any>
 type Item = { id: string; title?: string; status?: string; note?: string; tags?: string[]; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
-const props = defineProps<{ item: Item | null; busy?: boolean }>()
+const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null }>()
+const sg = computed(() => props.suggest || null)
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ save: [fields: Record<string, any>] }>()
 
@@ -88,7 +91,7 @@ function submit() {
           <label>상태<USelect v-model="f.status" :items="STATUS" class="w-32" /></label>
           <label class="grow">품번 <small class="text-muted">비우면 제목에서 자동 (지금 {{ item?.code || '없음' }})</small><UInput v-model="f.code" maxlength="100" placeholder="직접 지정" /></label>
         </div>
-        <label>태그 <small class="text-muted">쉼표로 구분</small><UInput v-model="f.tags" /></label>
+        <label>태그 <small class="text-muted">쉼표로 구분</small><SuggestInput v-model="f.tags" multi :items="sg?.tags" /></label>
         <label>메모<UTextarea v-model="f.note" :rows="2" autoresize /></label>
         <template v-if="hasInfo">
           <h4>{{ isFc2 ? 'FC2 정보' : '작품 정보' }} <small class="text-muted">직접 고친 칸은 재수집해도 그대로</small></h4>
@@ -100,14 +103,14 @@ function submit() {
             <label>수록 시간<UInput v-model="f.duration" placeholder="44:42" class="w-28" /></label>
             <label>모자이크<UInput v-model="f.mosaic" class="w-24" /></label>
           </div>
-          <label>{{ isFc2 ? '판매자' : '메이커' }}<UInput v-model="f.seller" maxlength="200" /></label>
+          <label>{{ isFc2 ? '판매자' : '메이커' }}<SuggestInput v-model="f.seller" maxlength="200" :items="sg?.sellers" /></label>
           <div v-if="!isFc2" class="row">
-            <label class="grow">레이블<UInput v-model="f.label" maxlength="200" /></label>
-            <label class="grow">시리즈<UInput v-model="f.series" maxlength="200" /></label>
+            <label class="grow">레이블<SuggestInput v-model="f.label" maxlength="200" :items="sg?.labels" /></label>
+            <label class="grow">시리즈<SuggestInput v-model="f.series" maxlength="200" :items="sg?.series" /></label>
           </div>
-          <label>출연자 <small class="text-muted">쉼표로 구분</small><UInput v-model="f.actors" /></label>
+          <label>출연자 <small class="text-muted">쉼표로 구분</small><SuggestInput v-model="f.actors" multi :items="sg?.actors" /></label>
           <label>판매원 품번 <small class="text-muted">쉼표로 구분, 예: MFCS-213 (DMM)</small><UInput v-model="f.makers" /></label>
-          <label>{{ isFc2 ? 'FC2 태그' : '장르' }} <small class="text-muted">쉼표로 구분</small><UInput v-model="f.fTags" /></label>
+          <label>{{ isFc2 ? 'FC2 태그' : '장르' }} <small class="text-muted">쉼표로 구분</small><SuggestInput v-model="f.fTags" multi :items="sg?.fTags" /></label>
           <label>썸네일 주소<UInput v-model="f.thumb" maxlength="500" placeholder="https://…" /></label>
           <label v-if="!isFc2">작품 페이지 주소<UInput v-model="f.homepage" maxlength="500" placeholder="https://…" /></label>
         </template>

@@ -11,6 +11,7 @@ import { changes, ext, rpc, type SyncInfo, type VaultItem } from './rpc'
 import { describeRun, describeProgress } from '../../extension/supjav-text.js'
 // @ts-ignore
 import { readableExport, validateBackup, domain } from '../../extension/model.js'
+import { buildSuggest, type SuggestLists } from './suggest'
 
 const props = withDefaults(defineProps<{ layout?: 'sidebar' | 'manager' }>(), { layout: 'sidebar' })
 const wide = props.layout === 'manager'
@@ -108,6 +109,9 @@ const rate = (v: number | null) => {
 }
 // 품번 직접 입력: 비우면 제목에서 자동 계산 (code.js 규칙)
 const editorOpen = ref(false)
+// 편집 자동완성: 편집 창을 열 때 로컬 보관함 전체로 목록
+const suggest = ref<SuggestLists | null>(null)
+watch(editorOpen, o => { if (o) void rpc('exportJSON').then((d: any) => { suggest.value = buildSuggest((d.items || []).filter((i: any) => !i.deletedAt)) }).catch(() => {}) })
 const editorBusy = ref(false)
 // 편집 창 저장(docs/edit-plan.md): 로컬 저장 → 동기화로 서버 반영
 const saveItem = async (fields: Record<string, any>) => {
@@ -660,7 +664,7 @@ ${item.url}`"
         </div>
       </template>
     </UModal>
-    <ItemEditor v-model:open="editorOpen" :item="info.item as any" :busy="editorBusy" @save="saveItem" />
+    <ItemEditor v-model:open="editorOpen" :item="info.item as any" :busy="editorBusy" :suggest="suggest" @save="saveItem" />
     <UModal v-model:open="edit.open" title="메모와 태그" :description="edit.item?.title">
       <template #body>
         <div class="flex flex-col gap-3">
