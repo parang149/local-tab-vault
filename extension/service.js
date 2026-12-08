@@ -84,12 +84,12 @@ export class VaultService {
       store0.setItem('code-rule-v3', '1');
     }
     // Tokyo-Hot·긴 영문·아마추어·10musume 8자리 품번: 한 번 더
-    if (store0 && store0.getItem('code-rule-v5') !== '1') {
+    if (store0 && store0.getItem('code-rule-v6') !== '1') {
       const { items: all } = await this.db.snapshot();
       const changed = all.filter(i => { const c = { ...i }; return applyCode(c) && (c.code !== i.code || c.codeKey !== i.codeKey); });
       if (changed.length) await this.db.commit({ items: changed });
       recoded += changed.length;
-      store0.setItem('code-rule-v5', '1');
+      store0.setItem('code-rule-v6', '1');
     }
     // 서버 연동 중이면 품번 칸을 서버에 한 번 맞춘다 (예전 버전은 연동 준비 전에 채워서 대기열에 안 들어갔음)
     let queued = 0;

@@ -55,6 +55,8 @@ export function extractCode(title = '', opts = {}) {
     }
     // 긴 영문 + 숫자 4~5자리 무수정 품번(shirotsuma0023, crazyasia00452)
     if ((m = s.match(/(?<![a-z0-9])([a-z]{7,16})[-_]?(\d{4,5})(?!\d)/i)) && !/^(uncensored|episode|chapter|version|session)$/i.test(m[1])) return `${m[1].toLowerCase()}${m[2]}`;
+    // Tokyo-Hot n·k 시리즈(n0925)
+    if ((m = s.match(/(?<![a-z0-9])([nk])(\d{4})(?!\d)/i))) return `${m[1].toLowerCase()}${m[2]}`;
   }
   return null;
 }
