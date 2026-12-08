@@ -66,8 +66,7 @@ ${i.tags.join(' ')}
 ${i.code || ''}
 ${i.fc2?.seller?.name || ''}
 ${(i.fc2?.actors || []).map(x => x.name).join(' ')}
-${(i.fc2?.makerCodes || []).map(x => x.code).join(' ')}
-${(i.fc2?.tags || []).join(' ')}`.toLocaleLowerCase().includes(q)));
+${(i.fc2?.makerCodes || []).map(x => x.code).join(' ')}`.toLocaleLowerCase().includes(q)));
   const base = pre.filter(i => inSource(i, options.source));
   // 받음 여부(완료·전체 탭의 작은 선택): got = 'download' | 'notdownload'
   const gotCounts = { all: base.length, download: base.filter(got).length, notdownload: base.filter(i => !got(i)).length };
