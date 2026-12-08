@@ -1,6 +1,6 @@
 {
   "name": "local-tab-vault",
-  "version": "2.1.17-test2",
+  "version": "2.1.17-test3",
   "private": true,
   "type": "module",
   "scripts": {

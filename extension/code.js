@@ -40,7 +40,7 @@ export function extractCode(title = '', opts = {}) {
     return (m = t.match(/(?<![a-z0-9])([a-z]{1,16})[-_]?(\d{1,5})(?!\d)/i)) ? `${m[1].toLowerCase()}${m[2].length <= 2 ? m[2].padStart(4, '0') : m[2]}` : null;
   }
   if (site) {
-    if (!(m = s.match(/(?<!\d)(\d{6})[_\- ](\d{2,4})(?!\d)/))) return null;
+    if (!(m = s.match(/(?<!\d)(\d{6})[_\- ](\d{2,4})(?!\d)/) || (site === '10MU' ? s.match(/(?<!\d)(\d{6})(\d{2})(?!\d)/) : null))) return null;
     const [d, n] = [m[1], m[2]];
     if (site === '10MU') return `${d}_${pad(n, 2)}-10MU`;
     if (site === 'CARIB') return `${d}-${pad(n, 3)}-CARIB`;
@@ -48,9 +48,13 @@ export function extractCode(title = '', opts = {}) {
   }
   if (opts.looseFc2 && (m = s.trim().match(/^(\d{6,10})(?=$|[\s_.([\-　])/)) && !(m[1].length === 8 && /^(19|20)/.test(m[1])) && !/^\d{6}[_\- ]\d{2,4}(?!\d)/.test(s.trim())) return m[1];
   if (opts.general) {
+    // 숫자 3자리 + 영문 아마추어 품번(300NTK-098)
+    if ((m = s.match(/(?<![a-z0-9])(\d{3})([a-z]{2,6})-(\d{3,5})(?!\d)/i))) return `${m[1]}${m[2].toUpperCase()}-${m[3]}`;
     for (const g of s.matchAll(/(?<![a-z0-9])([a-z]{2,6})[-_ ]?(\d{3,5})(?![0-9])/gi)) {
       if (!NOT_LABEL.has(g[1].toLowerCase())) return `${g[1].toUpperCase()}-${g[2]}`;
     }
+    // 긴 영문 + 숫자 4~5자리 무수정 품번(shirotsuma0023, crazyasia00452)
+    if ((m = s.match(/(?<![a-z0-9])([a-z]{7,16})[-_]?(\d{4,5})(?!\d)/i)) && !/^(uncensored|episode|chapter|version|session)$/i.test(m[1])) return `${m[1].toLowerCase()}${m[2]}`;
   }
   return null;
 }
