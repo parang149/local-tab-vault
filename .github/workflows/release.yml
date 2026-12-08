@@ -1,5 +1,5 @@
 name: Release
-# v로 시작하는 태그를 올리면 테스트·빌드 후 확장 zip을 릴리스로 게시한다.
+# v로 시작하는 태그를 올리면 테스트·빌드 후 확장 zip·xpi를 릴리스로 게시한다.
 on:
   push:
     tags: ['v*']
@@ -25,10 +25,11 @@ jobs:
           test "v$ver" = "$GITHUB_REF_NAME" || { echo "태그($GITHUB_REF_NAME)와 manifest 버전($ver)이 다릅니다"; exit 1; }
           (cd "dist/local-tab-vault-$ver" && zip -qr "../../local-tab-vault-$ver.zip" .)
           sha256sum "local-tab-vault-$ver.zip" > "local-tab-vault-$ver.zip.sha256"
+          cp "dist/local-tab-vault-$ver.xpi" "local-tab-vault-$ver.xpi"
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           ver=${GITHUB_REF_NAME#v}
-          gh release create "$GITHUB_REF_NAME" "local-tab-vault-$ver.zip" "local-tab-vault-$ver.zip.sha256" \
+          gh release create "$GITHUB_REF_NAME" "local-tab-vault-$ver.zip" "local-tab-vault-$ver.zip.sha256" "local-tab-vault-$ver.xpi" \
             --title "로컬 탭 보관함 $ver" --notes-file .github/release-notes.md
