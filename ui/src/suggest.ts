@@ -18,7 +18,7 @@ export function buildSuggest(items: It[]): SuggestLists {
   for (const i of items) {
     const f = i.fc2 && !i.fc2.hold && !i.fc2.missing ? i.fc2 : {}
     const m = i.meta && !i.meta.missing && !i.meta.error ? i.meta : {}
-    const tg = [...(i.tags || []).filter((t: string) => t !== 'supjav'), ...(f.tags || []), ...(m.genres || [])]
+    const tg = (i.tags || [])
     add('tags', tg)
     add('actors', [...(f.actors || []), ...(m.actors || [])])
     add('sellers', [f.seller, m.maker])

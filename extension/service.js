@@ -1,5 +1,5 @@
 import { extractCode, codeKey, applyCode } from './code.js';
-import { mergeFc2 } from './fc2merge.js';
+import { mergeFc2, intoItem } from './fc2merge.js';
 import { STATUSES, check, source, sourceKey, sameTab, newItem, queryItems, validateBackup, restricted, newestCompare } from './model.js';
 import { POST_META_SCRIPT, parsePostMeta, fillSupjav, applyListPost, postId } from './collector.js';
 
@@ -411,7 +411,7 @@ export class VaultService {
       if (urls.has(p.url)) continue;
       urls.add(p.url);
       const at = base + created.length;
-      created.push({ id: crypto.randomUUID(), url: p.url, title: p.title.slice(0, 1000), status: 'unread', note: '', tags: ['supjav'], createdAt: at, updatedAt: at, lastViewedAt: null, completedAt: null, deletedAt: null, warning: false, sources: [], supjav: { id: p.id, thumb: p.thumb || null, date: p.date || null, ...(p.seq != null ? { seq: p.seq } : {}) } });
+      created.push({ id: crypto.randomUUID(), url: p.url, title: '', urlTitles: { [p.url]: p.title.slice(0, 1000) }, status: 'unread', note: '', tags: [], createdAt: at, updatedAt: at, lastViewedAt: null, completedAt: null, deletedAt: null, warning: false, sources: [], supjav: { id: p.id, thumb: p.thumb || null, date: p.date || null, ...(p.seq != null ? { seq: p.seq } : {}) } });
     }
     if (created.length) await this.db.commit({ items: created }, {}, { op: 'merge' });
     if (filled.size) await this.db.commit({ items: [...filled.values()] });
@@ -452,7 +452,7 @@ export class VaultService {
     if (fc2.hold && item.fc2?.edited?.length) { item.fc2 = { ...item.fc2, checkedAt: fc2.checkedAt || Date.now() }; await this.db.commit({ items: [item] }); return { saved: true }; }
     // 보류가 아니면 기존 정보와 출처별로 합침(출연자·태그·판매자 이름은 모두 남김)
     if (fc2.hold) item.fc2 = fc2;
-    else { const { filledFrom, source, ...data } = fc2; item.fc2 = { ...mergeFc2(item.fc2, [[source || 'fc2db', data]]), checkedAt: fc2.checkedAt || Date.now() }; }
+    else { const { filledFrom, source, ...data } = fc2; item.fc2 = { ...mergeFc2(item.fc2, [[source || 'fc2db', data]]), checkedAt: fc2.checkedAt || Date.now() }; intoItem(item, [[source || 'fc2db', data]]); }
     item.updatedAt = Date.now();
     await this.db.commit({ items: [item] });
     return { saved: true };
@@ -466,12 +466,13 @@ export class VaultService {
     const empty = v => Array.isArray(v) ? !v.length : v === null || v === undefined || v === '';
     const base = old ? { ...old } : { ...(item.fc2?.edited?.length ? Object.fromEntries(item.fc2.edited.map(k => [k, item.fc2[k]])) : {}), source, v: 2, ...(item.fc2?.edited ? { edited: item.fc2.edited } : {}), ...(typeof item.fc2?.filled === 'boolean' ? { filled: item.fc2.filled } : {}) };
     let filled = 0;
-    for (const [k, v] of Object.entries(data)) if (!empty(v) && empty(base[k]) && !(base.edited || []).includes(k)) filled++;
+    for (const [k, v] of Object.entries(data)) if (k !== 'title' && k !== 'tags' && !empty(v) && empty(base[k]) && !(base.edited || []).includes(k)) filled++;
     const merged = mergeFc2(base, [[source, data]], { fill: !!old });
-    const changed = JSON.stringify(merged) !== JSON.stringify(base);
+    const tb = JSON.stringify([item.title, item.tags]); intoItem(item, [[source, data]], { fill: true }); const tc = JSON.stringify([item.title, item.tags]) !== tb; if (tc) filled++;
+    const changed = tc || JSON.stringify(merged) !== JSON.stringify(base);
     const urlNew = !!url && merged.javtenUrl !== url; if (url) merged.javtenUrl = url;
     if (!changed && !urlNew) return { found: true, filled: 0 };
-    merged.checkedAt = Date.now(); item.fc2 = merged; item.updatedAt = Date.now(); const base2 = merged;
+    merged.checkedAt = Date.now(); item.fc2 = merged; item.updatedAt = Date.now();
     await this.db.commit({ items: [item] });
     return { found: true, filled };
   }

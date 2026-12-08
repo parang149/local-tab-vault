@@ -302,9 +302,9 @@ test('with newest order the workflow moves down the screen to the older item', a
   await assert.rejects(fixture(0).service.setWorkOrder({ order: 'sideways' }));
 });
 
-test('source filter keeps supjav-tagged or supjav.com items only', () => {
+test('source filter keeps supjav.com or supjav post items only', () => {
   const it = (id, url, tags = []) => ({ id, url, title: id, status: 'unread', note: '', tags, createdAt: 1, deletedAt: null });
-  const items = [it('a', 'https://supjav.com/ja/1.html'), it('b', 'https://x.test/', ['supjav']), it('c', 'https://x.test/2')];
+  const items = [it('a', 'https://supjav.com/ja/1.html'), { ...it('b', 'https://x.test/'), supjav: { id: '1' } }, it('c', 'https://x.test/2')];
   assert.deepEqual(queryItems(items, { source: 'supjav' }).items.map(i => i.id).sort(), ['a', 'b']);
   assert.equal(queryItems(items, {}).total, 3);
 });
@@ -394,7 +394,7 @@ test('list collection updates changed site fields (title/thumb/date) but keeps u
   const f = fixture(0); await f.service.ready;
   const at = Date.now();
   const base = { status: 'done', note: 'memo', tags: ['mine'], createdAt: at, updatedAt: at, lastViewedAt: null, completedAt: at, deletedAt: null, warning: false, sources: [] };
-  await f.db.commit({ items: [{ ...base, id: 'b', url: 'https://supjav.com/800.html', title: 'old', supjav: { id: '800', thumb: 'https://img.supjav.com/old.jpg', date: null } }] });
+  await f.db.commit({ items: [{ ...base, id: 'b', url: 'https://supjav.com/800.html', title: '', urlTitles: { 'https://supjav.com/800.html': 'old' }, supjav: { id: '800', thumb: 'https://img.supjav.com/old.jpg', date: null } }] });
   const r = await f.service.addCollected({ posts: [{ id: '800', url: 'https://supjav.com/ja/800.html', title: 'new', thumb: 'https://img.supjav.com/new.jpg', date: '2026-11-02' }] });
   assert.deepEqual([r.added, r.updated, r.empty], [0, 1, 0]);
   const b = (await f.db.snapshot()).items[0];
@@ -461,7 +461,7 @@ test('setFc2: 제목이 품번뿐이면 FC2 제목으로, 다른 제목은 유�
   const f = fixture(1); await f.service.ready;
   const now = Date.now();
   const base = { url: '', urls: [], status: 'done', note: '', tags: [], createdAt: now, updatedAt: now, lastViewedAt: null, completedAt: now, deletedAt: null, warning: false, sources: [] };
-  await f.db.commit({ items: [{ ...base, id: 'code:4975150', title: '4975150', code: '4975150', codeKey: '4975150', recordOnly: true }, { ...base, id: 'b', title: 'FC2PPV 1234567 원래 제목' }] });
+  await f.db.commit({ items: [{ ...base, id: 'code:4975150', title: '4975150', code: '4975150', codeKey: '4975150', recordOnly: true }, { ...base, id: 'b', title: 'FC2PPV 1234567 원래 제목', titleFrom: 'manual' }] });
   await f.service.setFc2({ id: 'code:4975150', fc2: { title: '※これは出会って（れんれん）' } });
   await f.service.setFc2({ id: 'b', fc2: { title: '다른 제목' } });
   const { items } = await f.db.snapshot();
@@ -474,7 +474,7 @@ test('편집: 항목 칸 바꾸기, 직접 고친 FC2 칸은 재수집해도 유
   const f = fixture(1); await f.service.ready;
   const now = Date.now();
   await f.db.commit({ items: [{ id: 'e', url: '', urls: [], title: 'FC2PPV 7654321 x', status: 'unread', note: '', tags: [], createdAt: now, updatedAt: now, lastViewedAt: null, completedAt: null, deletedAt: null, warning: false, sources: [] }] });
-  await f.service.mutate({ ids: ['e'], action: 'item', fields: { status: 'done', note: 'n', tags: ['a', 'a'], fc2: { title: '고친 제목', seller: { name: 'S', id: null }, edited: ['title', 'seller'] } } });
+  await f.service.mutate({ ids: ['e'], action: 'item', fields: { title: '고친 제목', status: 'done', note: 'n', tags: ['a', 'a'], fc2: { seller: { name: 'S', id: null }, edited: ['seller'] } } });
   await f.service.setFc2({ id: 'e', fc2: { title: '수집 제목', seller: { name: 'T', id: '1' }, tags: ['t'] } });
   const e = (await f.db.snapshot()).items.find(i => i.id === 'e');
   assert.deepEqual([e.status, !!e.completedAt, e.note, e.tags, e.title, e.fc2.seller.name, e.tagFrom.t, e.codeKey], ['done', true, 'n', ['a', 't'], '고친 제목', 'S', ['fc2db'], '7654321']);

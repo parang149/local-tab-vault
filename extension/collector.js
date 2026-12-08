@@ -248,21 +248,19 @@ export function fillSupjav(item, p) {
   if (!id) return false;
   const old = item.supjav || {};
   const next = { ...old, id: old.id || id, thumb: old.thumb || p.thumb || null, date: old.date || p.date || null };
-  const tags = item.tags.includes('supjav') ? item.tags : [...item.tags, 'supjav'];
-  if (next.id === old.id && next.thumb === (old.thumb ?? null) && next.date === (old.date ?? null) && tags === item.tags) return false;
-  item.supjav = next; item.tags = tags;
+  if (next.id === old.id && next.thumb === (old.thumb ?? null) && next.date === (old.date ?? null) && true) return false;
+  item.supjav = next;
   return true;
 }
 
 // 목록 수집: 사이트 값(제목·썸네일·날짜·날짜별 번호 seq)이 다르면 갱신. 상태·메모·태그·직접 입력 품번 등은 그대로. 바뀌면 true.
 export function applyListPost(item, p) {
-  const before = JSON.stringify([item.title, item.supjav, item.tags]);
+  const before = JSON.stringify([item.urlTitles, item.supjav]);
   const old = item.supjav || {};
   const next = { ...old, id: old.id || String(p.id || postId(item.url)), thumb: p.thumb || old.thumb || null, date: p.date || old.date || null };
   delete next.rank;
   if (p.seq != null) next.seq = p.seq;
   item.supjav = next;
   if (p.title && p.title !== item.urlTitles?.[item.url]) item.urlTitles = { ...(item.urlTitles || {}), [item.url]: p.title.slice(0, 1000) };
-  if (!item.tags.includes('supjav')) item.tags = [...item.tags, 'supjav'];
-  return before !== JSON.stringify([item.urlTitles, item.supjav, item.tags]);
+  return before !== JSON.stringify([item.urlTitles, item.supjav]);
 }

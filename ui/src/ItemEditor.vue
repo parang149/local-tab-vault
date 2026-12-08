@@ -51,7 +51,7 @@ watch(() => [open.value, props.item] as const, ([o, i]) => {
   if (!o || !i) return
   const raw = infoOf(i), c = usable(raw) || {}
   const fc2 = isFc2.value
-  Object.assign(f, { title: i.title || '', status: i.status || 'unread', note: i.note || '', tags: (i.tags || []).filter(t => t !== 'supjav').join(', '), code: i.codeManual || '',
+  Object.assign(f, { title: i.title || '', status: i.status || 'unread', note: i.note || '', tags: (i.tags || []).join(', '), code: i.codeManual || '',
     filled: typeof raw?.filled === 'boolean' ? raw.filled : !!usable(raw),
     fTitle: c.title || '', date: c.date || '', duration: c.duration || '', mosaic: c.mosaic || '',
     seller: (fc2 ? c.seller?.name : c.maker) || '', label: c.label || '', series: c.series || '', homepage: c.homepage || '',

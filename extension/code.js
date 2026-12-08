@@ -68,65 +68,9 @@ export function extractCode(title = '', opts = {}) {
 // nyaa normalize_query와 같음: 대문자 + '-' 제거
 export const codeKey = code => (code ? String(code).toUpperCase().replaceAll('-', '') : null);
 
-// 항목에 code·codeKey를 채운다 (직접 입력한 codeManual이 있으면 그것을 우선). 바뀌었으면 true.
-// 태그 칸 하나(docs/tags-unify-plan.md, 서버 vault unify_tags와 같은 규칙): 예전 fc2.tags(+from.tags)·meta.genres·출처 없는 태그 → tags + tagFrom, supjav 표시 뺌, tagsHidden은 안 넣음
-export function unifyTags(m) {
-  const arr = v => Array.isArray(v) ? v.filter(x => typeof x === 'string') : [];
-  const tags = arr(m.tags), from = m.tagFrom && typeof m.tagFrom === 'object' ? m.tagFrom : {};
-  const f = m.fc2 && typeof m.fc2 === 'object' ? m.fc2 : null, x = m.meta && typeof m.meta === 'object' ? m.meta : null;
-  const old = (f && ('tags' in f || f.from?.tags)) || (x && 'genres' in x);
-  if (!old && !tags.some(t => t.toLowerCase() === 'supjav' || !Object.hasOwn(from, t))) return false;
-  const hidden = arr(m.tagsHidden).map(t => t.trim().toLowerCase()), out = [];
-  const add = (name, src) => {
-    const n = String(name).trim(); if (!n || n.toLowerCase() === 'supjav' || hidden.includes(n.toLowerCase())) return;
-    let e = out.find(o => o.n.toLowerCase() === n.toLowerCase()); if (!e) out.push(e = { n, s: [] });
-    if (!e.s.includes(src)) e.s.push(src);
-  };
-  for (const t of tags) { const s = arr(from[t]); if (s.length) s.forEach(v => add(t, v)); else add(t, 'manual'); }
-  if (f) {
-    const ed = arr(f.edited).includes('tags'), base = f.source || 'fc2db', ft = f.from?.tags || {};
-    for (const t of arr(f.tags)) { const s = arr(ft[t]); if (ed) add(t, 'manual'); else if (s.length) s.forEach(v => add(t, v)); else add(t, base); }
-    delete f.tags; if (f.from) { delete f.from.tags; if (!Object.keys(f.from).length) delete f.from; }
-    if (Array.isArray(f.edited)) f.edited = f.edited.filter(v => v !== 'tags');
-  }
-  if (x) {
-    const src = arr(x.edited).includes('genres') ? 'manual' : x.provider ? `metatube:${x.provider}` : 'metatube';
-    for (const g of arr(x.genres)) add(g, src);
-    delete x.genres; if (Array.isArray(x.edited)) x.edited = x.edited.filter(v => v !== 'genres');
-  }
-  m.tags = out.map(o => o.n); m.tagFrom = Object.fromEntries(out.map(o => [o.n, o.s]));
-  return true;
-}
-
-// 제목 칸 하나(서버 vault unify_title과 같은 규칙): title = 작품 제목(titleFrom 출처), 페이지 제목 = urlTitles{주소: 제목}.
-// 출처 없는 title(탭 제목 등)은 주소 있으면 그 주소 제목으로, 주소 없고 품번이면 버림, 그 밖은 직접 넣음. fc2.title·meta.title은 옮기고 지움
+// 페이지 제목(대표 주소 먼저), 보여 줄 제목 = 작품 제목 → 페이지 제목
 export const urlTitleOf = i => { const u = i?.urlTitles; return u && typeof u === 'object' ? (u[i.url] || Object.values(u)[0] || '') : ''; };
 export const titleOf = i => String(i?.title || '').trim() || urlTitleOf(i);
-export function unifyTitle(m) {
-  if (!m || typeof m !== 'object') return false;
-  const before = JSON.stringify([m.title, m.titleFrom, m.urlTitles, m.fc2?.title, m.meta?.title]);
-  const ut = m.urlTitles && typeof m.urlTitles === 'object' ? { ...m.urlTitles } : {};
-  let t = String(m.title || '').replace(/^[\s\u{1F4A4}]+/u, '').trim(), from = m.titleFrom || '';
-  if (t && !from) {
-    if (m.url) { if (!ut[m.url]) ut[m.url] = t; t = ''; }
-    else if (t === m.code || t === m.codeKey || [m.fc2?.title, m.meta?.title].some(s => s && t.endsWith(String(s).trim())) || (m.code && t.toLowerCase().includes(String(m.code).toLowerCase()))) t = ''; // 자동으로 만든 옛 제목
-    else from = 'manual';
-  }
-  for (const k of ['fc2', 'meta']) {
-    const o = m[k]; if (!o || typeof o !== 'object' || !('title' in o)) continue;
-    const s = String(o.title || '').trim(); delete o.title;
-    const manual = Array.isArray(o.edited) && o.edited.includes('title');
-    if (Array.isArray(o.edited)) o.edited = o.edited.filter(v => v !== 'title');
-    if (!s) continue;
-    if (manual) { t = s; from = 'manual'; continue; }
-    if (from === 'manual' || (k === 'meta' && from && !from.startsWith('metatube'))) continue;
-    t = s; from = k === 'fc2' ? (o.source || 'fc2db') : 'metatube:' + (o.provider || '');
-  }
-  m.title = t;
-  if (t && from) m.titleFrom = from; else delete m.titleFrom;
-  if (Object.keys(ut).length) m.urlTitles = ut; else delete m.urlTitles;
-  return JSON.stringify([m.title, m.titleFrom, m.urlTitles, m.fc2?.title, m.meta?.title]) !== before;
-}
 
 export function applyCode(item) {
   if (!item || typeof item !== 'object') return false;
