@@ -22,6 +22,10 @@ export function mergeFc2(old, parts, { fill = false } = {}) {
     if (sellers.length) { d.seller = sellers[0]; const alt = union([sellers, base.sellerAlt]).filter(s => !same(nameOf(s), nameOf(sellers[0]))); if (alt.length) d.sellerAlt = alt; else delete d.sellerAlt; }
   }
   d.from = from;
+  // 출연자 번호를 출처별로(서버 actorIds와 같은 규칙, 기존 값 유지, 이름 대소문자 무시)
+  const ids = JSON.parse(JSON.stringify(base.actorIds || {}));
+  for (const [src, p] of parts) for (const v of p.actors || []) { const n = nameOf(v), id = v && typeof v === 'object' && v.id != null ? String(v.id).trim() : ''; if (!n || !id) continue; const key = Object.keys(ids).find(k => same(k, n)) || n; (ids[key] ||= {})[src] = id; }
+  if (Object.keys(ids).length) d.actorIds = ids;
   const thumbs = { ...(base.thumbs || {}) }; if (!ed('thumb') && typeof base.thumb === 'string' && base.thumb && base.source && !Object.values(thumbs).includes(base.thumb)) thumbs[base.source] ??= base.thumb; for (const [src, p] of parts) if (typeof p.thumb === 'string' && p.thumb.trim()) thumbs[src] = p.thumb.trim();
   if (Object.keys(thumbs).length) d.thumbs = thumbs;
   if (!d.source) d.source = parts[0][0];

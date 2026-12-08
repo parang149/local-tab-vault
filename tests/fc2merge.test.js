@@ -18,3 +18,8 @@ test('잠근 칸(edited)은 그대로, 출연자 잠그면 합치지 않음', ()
   const d = mergeFc2({ ...old, edited: ['title', 'actors'] }, [['paipancon', hub]]);
   assert.equal(d.title, 'A'); assert.deepEqual(d.actors.map(a => a.name), ['a']); assert.equal(d.date, '2024/01/01');
 });
+
+test('출연자 번호를 출처별로 기록(기존 값 유지, 이름 대소문자 무시)', () => {
+  const d = mergeFc2({ actorIds: { A: { paipancon: '9' } } }, [['fc2db', { actors: [{ name: 'a', id: '1' }, { name: 'c', id: null }] }], ['paipancon', { actors: [{ name: 'B', id: 2 }] }]]);
+  assert.deepEqual(d.actorIds, { A: { paipancon: '9', fc2db: '1' }, B: { paipancon: '2' } });
+});

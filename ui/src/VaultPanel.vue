@@ -148,7 +148,7 @@ function fc2Rows(f: any): string[][] {
   if (!f) return []
   if (f.hold) return [['FC2DB', '보류 (fc2db·FC2 모두 없음, ⋮ 메뉴 FC2 재수집으로만 다시 확인)']]
   if (f.missing) return [['FC2DB', '정보 없음']]
-  return [['정보 출처', (({ fc2: 'FC2', javten: 'javten' } as Record<string, string>)[f.source || ''] || 'FC2DB') + (f.filledFrom === 'fc2' ? ' + FC2(빈 칸)' : f.filledFrom === 'javten' ? ' + javten(빈 칸)' : '')], ['판매일', f.date || ''], ['수록 시간', fmtDuration(f.duration)], ['모자이크', f.mosaic || ''], ['판매자', [f.seller?.name, ...(f.sellerAlt || []).map((a: any) => a.name)].filter(Boolean).join(', ')], ['출연자', (f.actors || []).map((a: any) => a.name).join(', ')], ['판매원 품번', (f.makerCodes || []).reduce((m: any[], x: any) => { const o = m.find(y => y.code === x.code); if (o) { if (x.site) o.sites.push(x.site) } else m.push({ code: x.code, sites: x.site ? [x.site] : [] }); return m }, []).map((x: any) => x.sites.length ? `${x.code} (${x.sites.join('/')})` : x.code).join(', ')], ['FC2DB 태그', (f.tags || []).join(', ')], ['FC2HUB 주소', f.javtenUrl || '']]
+  return [['정보 출처', (({ fc2: 'FC2', javten: 'FC2HUB', paipancon: 'paipancon' } as Record<string, string>)[f.source || ''] || 'FC2DB') + (f.filledFrom ? ' + ' + String(f.filledFrom).split('+').map((x: string) => ({ fc2: 'FC2', javten: 'FC2HUB', paipancon: 'paipancon', fc2db: 'FC2DB' } as Record<string, string>)[x] || x).join(' + ') + '(빈 칸)' : '')], ['판매일', f.date || ''], ['수록 시간', fmtDuration(f.duration)], ['모자이크', f.mosaic || ''], ['판매자', [f.seller?.name, ...(f.sellerAlt || []).map((a: any) => a.name)].filter(Boolean).join(', ')], ['출연자', (f.actors || []).map((a: any) => a.name).join(', ')], ['출연자 안내', !(f.actors || []).length && f.actorsHidden ? 'paipancon에서 가려져 아직 못 읽음' : ''], ['판매원 품번', (f.makerCodes || []).reduce((m: any[], x: any) => { const o = m.find(y => y.code === x.code); if (o) { if (x.site) o.sites.push(x.site) } else m.push({ code: x.code, sites: x.site ? [x.site] : [] }); return m }, []).map((x: any) => x.sites.length ? `${x.code} (${x.sites.join('/')})` : x.code).join(', ')], ['FC2DB 태그', (f.tags || []).join(', ')], ['FC2HUB 주소', f.javtenUrl || '']]
 }
 // FC2 품번이면 fc2db·FC2 작품 페이지 주소
 const fc2Links = (key?: string | null): string[][] => /^\d{6,10}$/.test(key || '') ? [['FC2DB 주소', `https://fc2db.net/work/${key}/`], ['FC2 주소', `https://adult.contents.fc2.com/article/${key}/`]] : []
@@ -157,17 +157,22 @@ const fmtDuration = (v: any) => { const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?
 const LINK_ROWS = ['FC2HUB 주소', '다른 주소', 'nyaa 주소', 'FC2DB 주소', 'FC2 주소']
 // 출연자·판매자 이름을 누르면 전체 탭·출처 전체에서 그 이름으로 검색
 const NAME_ROWS = ['출연자', '판매자', '판매원 품번', 'FC2DB 태그']
-// 이름 출처 색(WEBUI와 같은 규칙): 출처 하나면 그 색, 여럿·기록 없음 기본, 직접 넣음 회색 테두리
-const SRC_CLS: Record<string, [string, string]> = { fc2db: ['text-blue-400', 'FC2DB'], paipancon: ['text-orange-400', 'paipancon'], fc2: ['text-purple-400', 'FC2(MetaTube·공식)'], javten: ['text-green-400', 'FC2HUB'] }
-function srcCls(row: string, name: string): { cls: string; title: string } {
+// 이름 출처 색(WEBUI code.ts srcOf와 같은 규칙): 출처 여럿이면 바탕은 첫 출처(FC2DB → paipancon → FC2 → FC2HUB) 색 + 출처마다 색 점,
+// 기록 없으면 작품 정보 출처(없으면 FC2DB)로 추정, 직접 넣음 회색 테두리
+const SRC_CLS: Record<string, [string, string, string]> = { fc2db: ['bg-blue-500/15 text-blue-300', 'FC2DB', 'bg-blue-500'], paipancon: ['bg-orange-500/15 text-orange-300', 'paipancon', 'bg-orange-500'], fc2: ['bg-purple-500/15 text-purple-300', 'FC2(MetaTube·공식)', 'bg-purple-500'], javten: ['bg-green-500/15 text-green-300', 'FC2HUB', 'bg-green-500'] }
+const SRC_ORDER = ['fc2db', 'paipancon', 'fc2', 'javten']
+function srcCls(row: string, name: string): { cls: string; title: string; dots: string[] } {
   const field = ({ '출연자': 'actors', '판매자': 'seller', 'FC2DB 태그': 'tags' } as Record<string, string>)[row]
   const f: any = (info.item as any)?.fc2
-  if (!field || !f) return { cls: 'text-primary', title: '' }
-  const m = f.from?.[field] || {}; const k = Object.keys(m).find(x => x.toLowerCase() === name.trim().toLowerCase()); const s: string[] = k ? m[k] : []
-  if (s.length === 1 && SRC_CLS[s[0]]) return { cls: SRC_CLS[s[0]][0], title: `출처: ${SRC_CLS[s[0]][1]} · ` }
-  if (s.length > 1) return { cls: 'text-primary', title: `출처: ${s.map(x => SRC_CLS[x]?.[1] || x).join(', ')} · ` }
-  if (f.edited?.includes(field)) return { cls: 'text-muted border border-zinc-500 rounded px-1', title: '직접 넣음 · ' }
-  return { cls: 'text-primary', title: '' }
+  if (!field || !f) return { cls: 'bg-elevated text-default', title: '', dots: [] }
+  const m = f.from?.[field] || {}; const k = Object.keys(m).find(x => x.toLowerCase() === name.trim().toLowerCase())
+  let s: string[] = (k ? m[k] : []).filter((x: string) => SRC_CLS[x]); let guess = false
+  if (!s.length) {
+    if (f.edited?.includes(field)) return { cls: 'text-muted border border-zinc-500', title: '직접 넣음 · ', dots: [] }
+    s = [SRC_CLS[f.source] ? f.source : 'fc2db']; guess = true
+  }
+  s = [...new Set(s)].sort((a, b) => SRC_ORDER.indexOf(a) - SRC_ORDER.indexOf(b))
+  return { cls: SRC_CLS[s[0]][0], title: `출처: ${s.map(x => SRC_CLS[x][1]).join(', ')}${guess ? ' (작품 정보 출처로 추정)' : ''} · `, dots: s.length > 1 ? s.map(x => SRC_CLS[x][2]) : [] }
 }
 function searchFor(name: string) { info.open = false; if (wide) section.value = 'library'; view.value = 'all'; source.value = 'all'; search.value = name.replace(/\s*\(.*\)$/, '') }
 const thumbOf = (i: any) => i?.supjav?.thumb || i?.fc2?.thumb || ''
@@ -666,7 +671,7 @@ ${item.url}`"
           <a :href="info.item.url" target="_blank" rel="noreferrer noopener" class="break-all text-primary hover:underline after:content-['_↗'] after:text-xs" :title="info.item.url">새 탭에서 열기</a>
           <StarRating :model-value="(info.item as any).rating ?? null" label="별점" @update:model-value="rate" />
           <dl class="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1.5">
-            <template v-for="r in detailRows" :key="r[0]"><dt class="text-muted">{{ r[0] }}</dt><dd class="break-words whitespace-pre-wrap"><template v-if="LINK_ROWS.includes(r[0])"><a v-for="(u, ui) in r[1].split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="inline-block mr-3 text-primary hover:underline after:content-['_↗'] after:text-xs" :title="u">{{ linkText(r[0], u, ui, r[1].split('\n').length) }}</a></template><template v-else-if="NAME_ROWS.includes(r[0])"><button v-for="n in r[1].split(', ')" :key="n" type="button" :class="['mr-2 hover:underline', srcCls(r[0], n).cls]" :title="`${srcCls(r[0], n).title}전체에서 ${n} 검색`" @click="searchFor(n)" @contextmenu.prevent="say(`${n}: ${srcCls(r[0], n).title || '출처 기록 없음'}`)">{{ n }}</button></template><template v-else>{{ r[1] }}</template></dd></template><template v-if="(info.item as any)?.fc2?.from"><dt class="text-muted">출처 색</dt><dd class="text-xs"><span class="text-blue-400">FC2DB</span> · <span class="text-orange-400">paipancon</span> · <span class="text-purple-400">FC2</span> · <span class="text-green-400">FC2HUB</span> · <span class="border border-zinc-500 rounded px-1 text-muted">직접 넣음</span> · 기본색 = 여러 출처 또는 기록 없음</dd></template>
+            <template v-for="r in detailRows" :key="r[0]"><dt class="text-muted">{{ r[0] }}</dt><dd class="break-words whitespace-pre-wrap"><template v-if="LINK_ROWS.includes(r[0])"><a v-for="(u, ui) in r[1].split('\n')" :key="u" :href="u" target="_blank" rel="noopener noreferrer" class="inline-block mr-3 text-primary hover:underline after:content-['_↗'] after:text-xs" :title="u">{{ linkText(r[0], u, ui, r[1].split('\n').length) }}</a></template><template v-else-if="NAME_ROWS.includes(r[0])"><button v-for="n in r[1].split(', ')" :key="n" type="button" :class="['inline-flex items-center gap-1 rounded px-1.5 py-0.5 mr-1.5 mb-1 hover:brightness-125', srcCls(r[0], n).cls]" :title="`${srcCls(r[0], n).title}전체에서 ${n} 검색`" @click="searchFor(n)" @contextmenu.prevent="say(`${n}: ${srcCls(r[0], n).title || '출처 기록 없음'}`)"><span v-for="(d, di) in srcCls(r[0], n).dots" :key="di" :class="['inline-block size-1.5 rounded-full', d]" />{{ n }}</button></template><template v-else>{{ r[1] }}</template></dd></template><template v-if="(info.item as any)?.fc2"><dt class="text-muted">출처 색</dt><dd class="text-xs"><span class="rounded px-1 bg-blue-500/15 text-blue-300">FC2DB</span> · <span class="rounded px-1 bg-orange-500/15 text-orange-300">paipancon</span> · <span class="rounded px-1 bg-purple-500/15 text-purple-300">FC2</span> · <span class="rounded px-1 bg-green-500/15 text-green-300">FC2HUB</span> · <span class="border border-zinc-500 rounded px-1 text-muted">직접 넣음</span> · 점 = 그 이름을 준 출처</dd></template>
             <dt class="text-muted">품번</dt>
             <dd class="flex flex-wrap items-center gap-2">
               <span class="font-mono">{{ (info.item as any).code || '(없음)' }}</span>
