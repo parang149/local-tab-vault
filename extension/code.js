@@ -12,6 +12,9 @@ const SITES = [
   ['CARIB', ['caribbeancom', 'caribbean', 'carib', 'カリビアンコム']],
   ['HEYZO', ['heyzo']],
   ['HEYDOUGA', ['heydouga', 'hey動画', 'ヘイ動画']],
+  ['H4610', ['h4610', 'エッチな4610']],
+  ['H0930', ['h0930', 'エッチな0930']],
+  ['C0930', ['c0930', '人妻斬り']],
   ['TH', ['tokyohot', '東京熱']],
   ['FC2', ['fc2']],
 ];
@@ -33,6 +36,7 @@ export function extractCode(title = '', opts = {}) {
     const at = s.toLowerCase().indexOf('fc2');
     return (m = s.slice(at).match(/(?<!\d)\d{6,10}(?!\d)/)) ? m[0] : null;
   }
+  if (site === 'H4610' || site === 'H0930' || site === 'C0930') return (m = s.match(/(?:h4610|h0930|c0930|エッチな4610|エッチな0930|人妻斬り)[\s_\-\]]*([a-z]{2,12}\d{3,8})(?!\d)/i)) ? `${site}-${m[1].toLowerCase()}` : null;
   if (site === 'HEYDOUGA') return (m = s.match(/(?:heydouga|hey動画|ヘイ動画|hey)[\s_-]*(\d{4})[\s_-]*(?:ppv[\s_-]*)?(\d{3,6})(?!\d)/i)) ? `HEYDOUGA ${m[1]}-${m[2]}` : null;
   if (site === 'HEYZO') return (m = s.match(/heyzo[\s_-]*(\d{3,4})(?!\d)/i)) ? `HEYZO ${pad(m[1], 4)}` : null;
   if (site === 'TH') {

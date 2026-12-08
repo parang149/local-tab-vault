@@ -55,6 +55,8 @@ test('사이트 별칭 + 번호 → 정식 품번 (supjav 제목·파일 이름)
     '[JAV] [Uncensored] CRAZYASIA00452 [720p]': 'crazyasia00452',
     '326FCT-091': '326FCT-091',
     'HAMESAMURAI0023': 'hamesamurai0023',
+    'H4610-ori1640_hd': 'H4610-ori1640',
+    '[JAV] [Uncensored] H4610 ori1769 [1080p]': 'H4610-ori1769',
     '[JAV] [Uncensored] N0925 [1080p]': 'n0925',
     '[JAV] [Uncensored] SHIROUTOZANMAI0036 [1080p]': 'shiroutozanmai0036',
     'SONE-662ch': 'SONE-662',
