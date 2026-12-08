@@ -262,7 +262,7 @@ export function applyListPost(item, p) {
   delete next.rank;
   if (p.seq != null) next.seq = p.seq;
   item.supjav = next;
-  if (p.title && p.title !== item.title) item.title = p.title.slice(0, 1000);
+  if (p.title && p.title !== item.urlTitles?.[item.url]) item.urlTitles = { ...(item.urlTitles || {}), [item.url]: p.title.slice(0, 1000) };
   if (!item.tags.includes('supjav')) item.tags = [...item.tags, 'supjav'];
-  return before !== JSON.stringify([item.title, item.supjav, item.tags]);
+  return before !== JSON.stringify([item.urlTitles, item.supjav, item.tags]);
 }

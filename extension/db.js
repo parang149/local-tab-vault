@@ -1,4 +1,4 @@
-import { applyCode, unifyTags } from './code.js';
+import { applyCode, unifyTags, unifyTitle } from './code.js';
 export class VaultDB {
   constructor(name = 'local-tab-vault-v1') { this.name = name; }
   async open() {
@@ -36,7 +36,7 @@ export class VaultDB {
   // sync=true(서버 연동 중)이면 항목 변경을 같은 트랜잭션 안에서 outbox에 함께 기록한다.
   // opts.remote: 서버에서 받은 변경(다시 올리지 않음), opts.op='merge': 같은 URL이 서버에 있으면 서버가 건너뜀.
   async commit(changes, removals = {}, opts = {}) {
-    for (const v of changes.items || []) { applyCode(v); unifyTags(v); } // 품번은 저장할 때마다 제목에서 계산
+    for (const v of changes.items || []) { unifyTitle(v); applyCode(v); unifyTags(v); } // 품번은 저장할 때마다 제목에서 계산
     const db = await this.open();
     const record = this.sync && !opts.remote;
     let queued = false;

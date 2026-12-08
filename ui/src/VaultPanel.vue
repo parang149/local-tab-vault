@@ -9,6 +9,7 @@ import { MIN_RATINGS, loadMin } from './rating-filter'
 import { changes, ext, rpc, type SyncInfo, type VaultItem } from './rpc'
 // @ts-ignore 확장 쪽 공용 JS
 import { describeRun, describeProgress } from '../../extension/supjav-text.js'
+import { titleOf } from '../../extension/code.js'
 // @ts-ignore
 import { readableExport, validateBackup, domain } from '../../extension/model.js'
 import { buildSuggest, type SuggestLists } from './suggest'
@@ -557,16 +558,16 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
       <div v-if="gridView" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-label="저장 항목">
         <p v-if="result && !result.items.length" class="col-span-full py-8 text-center text-muted">표시할 항목이 없습니다.</p>
         <div v-for="item in result?.items" :key="item.id" class="relative flex flex-col overflow-hidden rounded-lg border border-default bg-elevated/40" :class="{ 'opacity-60': item.status === 'done' || item.deletedAt !== null }">
-          <button type="button" class="text-left disabled:cursor-default" :disabled="busy || item.warning || item.deletedAt !== null" :title="`${item.title}
+          <button type="button" class="text-left disabled:cursor-default" :disabled="busy || item.warning || item.deletedAt !== null" :title="`${titleOf(item)}
 ${item.url}`"
             @click="selecting ? toggle(item.id) : itemAction('open', item)" @auxclick="middleClick($event, item)">
             <img v-if="thumbOf(item)" :src="thumbOf(item)" alt="" loading="lazy" referrerpolicy="no-referrer" class="aspect-[320/216] w-full bg-accented object-cover" />
             <span v-else class="grid aspect-[320/216] w-full place-items-center bg-accented text-muted"><UIcon name="i-lucide-image-off" class="size-6" /></span>
-            <span class="line-clamp-2 px-2.5 pt-2 text-sm leading-snug">{{ item.title || '(제목 없음)' }}</span>
+            <span class="line-clamp-2 px-2.5 pt-2 text-sm leading-snug">{{ titleOf(item) || '(제목 없음)' }}</span>
             <span v-if="(item as any).rating != null" class="pointer-events-none absolute top-0 left-0 flex aspect-[320/216] w-full items-end p-1.5"><span class="rounded-md bg-black/65 px-1.5 text-xs font-semibold text-[#f5b301] tabular-nums">★{{ (item as any).rating }}</span></span>
           </button>
           <div class="mt-auto flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 text-xs text-muted">
-            <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${item.title || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
+            <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${titleOf(item) || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
             <span class="min-w-0 flex-1 truncate">{{ STATUS[item.status] }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template></span>
             <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
               <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-ellipsis-vertical" aria-label="항목 메뉴" :disabled="busy" />
@@ -577,11 +578,11 @@ ${item.url}`"
       <ul v-else class="flex flex-col gap-1" aria-label="저장 항목">
         <li v-if="result && !result.items.length" class="py-8 text-center text-muted">표시할 항목이 없습니다.</li>
         <li v-for="item in result?.items" :key="item.id" class="group flex items-center gap-2 rounded-md px-1.5 py-1.5 hover:bg-elevated" :class="{ 'opacity-60': item.status === 'done' || item.deletedAt !== null }">
-          <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${item.title || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
+          <UCheckbox v-if="selecting" :model-value="selected.has(item.id)" :aria-label="`${titleOf(item) || '제목 없음'} 선택`" @update:model-value="toggle(item.id)" />
           <span class="grid size-7 shrink-0 place-items-center rounded-md bg-accented text-xs font-bold text-toned" aria-hidden="true">{{ domain(item.url).replace(/^www\./, '').charAt(0).toUpperCase() }}</span>
-          <button type="button" class="min-w-0 flex-1 text-left disabled:cursor-default" :disabled="busy || item.warning || item.deletedAt !== null" :title="`${item.title}\n${item.url}`"
+          <button type="button" class="min-w-0 flex-1 text-left disabled:cursor-default" :disabled="busy || item.warning || item.deletedAt !== null" :title="`${titleOf(item)}\n${item.url}`"
             @click="selecting ? toggle(item.id) : itemAction('open', item)" @auxclick="middleClick($event, item)">
-            <span class="block truncate font-medium">{{ item.title || '(제목 없음)' }}</span>
+            <span class="block truncate font-medium">{{ titleOf(item) || '(제목 없음)' }}</span>
             <span class="block truncate text-xs text-muted">{{ STATUS[item.status] }}<template v-if="(item as any).rating != null"> · ★{{ (item as any).rating }}</template> · {{ domain(item.url) }}<template v-if="item.supjav?.date"> · {{ item.supjav.date }}</template><template v-if="item.warning"> · 제한 URL</template><template v-if="item.note"> · 메모</template><template v-if="(item as any).nyaa?.downloaded?.count"> · 받음<template v-if="(item as any).nyaa.downloaded.slot"> · {{ (item as any).nyaa.downloaded.slot }}</template></template></span>
           </button>
           <UDropdownMenu :items="menu(item)" :content="{ align: 'end' }">
@@ -664,7 +665,7 @@ ${item.url}`"
       <p v-if="wide && show('backup')" class="text-xs text-dimmed">확장 삭제 시 이 PC 사본이 사라질 수 있습니다. 서버 연동 중이면 서버에 남습니다. JSON 백업을 보관하세요.</p>
     </div>
 
-    <UModal v-model:open="info.open" title="상세 정보" :description="info.item?.title || '(제목 없음)'">
+    <UModal v-model:open="info.open" title="상세 정보" :description="titleOf(info.item) || '(제목 없음)'">
       <template #body>
         <div v-if="info.item" class="flex flex-col gap-3 text-sm">
           <img v-if="thumbOf(info.item)" :src="thumbOf(info.item)" alt="" referrerpolicy="no-referrer" class="w-full rounded-md bg-accented object-contain" />

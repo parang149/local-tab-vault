@@ -98,6 +98,36 @@ export function unifyTags(m) {
   return true;
 }
 
+// 제목 칸 하나(서버 vault unify_title과 같은 규칙): title = 작품 제목(titleFrom 출처), 페이지 제목 = urlTitles{주소: 제목}.
+// 출처 없는 title(탭 제목 등)은 주소 있으면 그 주소 제목으로, 주소 없고 품번이면 버림, 그 밖은 직접 넣음. fc2.title·meta.title은 옮기고 지움
+export const urlTitleOf = i => { const u = i?.urlTitles; return u && typeof u === 'object' ? (u[i.url] || Object.values(u)[0] || '') : ''; };
+export const titleOf = i => String(i?.title || '').trim() || urlTitleOf(i);
+export function unifyTitle(m) {
+  if (!m || typeof m !== 'object') return false;
+  const before = JSON.stringify([m.title, m.titleFrom, m.urlTitles, m.fc2?.title, m.meta?.title]);
+  const ut = m.urlTitles && typeof m.urlTitles === 'object' ? { ...m.urlTitles } : {};
+  let t = String(m.title || '').replace(/^[\s\u{1F4A4}]+/u, '').trim(), from = m.titleFrom || '';
+  if (t && !from) {
+    if (m.url) { if (!ut[m.url]) ut[m.url] = t; t = ''; }
+    else if (t === m.code || t === m.codeKey || [m.fc2?.title, m.meta?.title].some(s => s && t.endsWith(String(s).trim())) || (m.code && t.toLowerCase().includes(String(m.code).toLowerCase()))) t = ''; // 자동으로 만든 옛 제목
+    else from = 'manual';
+  }
+  for (const k of ['fc2', 'meta']) {
+    const o = m[k]; if (!o || typeof o !== 'object' || !('title' in o)) continue;
+    const s = String(o.title || '').trim(); delete o.title;
+    const manual = Array.isArray(o.edited) && o.edited.includes('title');
+    if (Array.isArray(o.edited)) o.edited = o.edited.filter(v => v !== 'title');
+    if (!s) continue;
+    if (manual) { t = s; from = 'manual'; continue; }
+    if (from === 'manual' || (k === 'meta' && from && !from.startsWith('metatube'))) continue;
+    t = s; from = k === 'fc2' ? (o.source || 'fc2db') : 'metatube:' + (o.provider || '');
+  }
+  m.title = t;
+  if (t && from) m.titleFrom = from; else delete m.titleFrom;
+  if (Object.keys(ut).length) m.urlTitles = ut; else delete m.urlTitles;
+  return JSON.stringify([m.title, m.titleFrom, m.urlTitles, m.fc2?.title, m.meta?.title]) !== before;
+}
+
 export function applyCode(item) {
   if (!item || typeof item !== 'object') return false;
   // 탭 잠자기 확장이 제목 앞에 붙이는 💤 떼기
@@ -107,7 +137,8 @@ export function applyCode(item) {
   if (item.recordOnly && item.codeKey) return slept;
   const manual = typeof item.codeManual === 'string' && item.codeManual.trim() ? item.codeManual.trim() : null;
   // 일반 품번(ABC-123)은 엉뚱한 페이지끼리 합쳐지지 않게 supjav 항목만
-  const code = manual || extractCode(item.title, { general: /supjav\.com/.test(item.url || '') });
+  const code = manual || extractCode(urlTitleOf(item) || item.title, { general: /supjav\.com/.test(item.url || '') });
+  if (!code && item.code) return slept; // 페이지 제목이 없어 못 뽑으면(작품 제목만 있음) 지금 품번 유지
   const key = codeKey(code);
   if (item.code === code && item.codeKey === key) return slept;
   item.code = code; item.codeKey = key;

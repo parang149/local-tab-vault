@@ -12,9 +12,9 @@ const SUPJAV_LIST = /^https:\/\/supjav\.com\/(?:[a-z]{2}\/)?category\//i;
 function applyEdit(i, f, now) {
   const str = (v, n) => typeof v === 'string' && v.length <= n;
   if ('title' in f) {
-    check(str(f.title, 2000), '제목을 확인하세요.'); i.title = f.title;
-    // 제목만 바꿔 품번이 비게 되면 원래 품번을 직접 지정으로 유지(파일과 연결이 끊기지 않게)
-    if (!('codeManual' in f) && !i.codeManual && i.code && !extractCode(f.title, { general: /supjav\.com/.test(i.url || '') })) i.codeManual = i.code;
+    // 제목 = 작품 제목, 직접 넣으면 manual(비우면 DB 제목 → 페이지 제목). 품번은 페이지 제목에서 계산하므로 안 바뀜
+    check(str(f.title, 2000), '제목을 확인하세요.'); i.title = f.title.trim();
+    if (i.title) i.titleFrom = 'manual'; else delete i.titleFrom;
   }
   if ('status' in f) { check(Object.hasOwn(STATUSES, f.status), '상태를 확인하세요.'); if (f.status === 'done' && i.status !== 'done') i.completedAt = now; i.status = f.status; }
   if ('note' in f) { check(str(f.note, 100000), '메모를 확인하세요.'); i.note = f.note; }
@@ -362,8 +362,7 @@ export class VaultService {
     const before = JSON.stringify(it);
     if (it.recordOnly) { it.recordOnly = false; it.url = post.url; }
     if (it.url !== post.url) it.urls = [...new Set([...(it.urls || []), post.url])];
-    const bare = String(it.title || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
-    if (!bare || [code, 'FC2' + code, 'FC2PPV' + code].includes(bare)) it.title = post.title.slice(0, 1000);
+    if (!it.urlTitles?.[post.url]) it.urlTitles = { ...(it.urlTitles || {}), [post.url]: post.title.slice(0, 1000) };
     fillSupjav(it, post);
     const changed = JSON.stringify(it) !== before;
     if (changed) await this.db.commit({ items: [it] });
@@ -455,9 +454,6 @@ export class VaultService {
     if (fc2.hold) item.fc2 = fc2;
     else { const { filledFrom, source, ...data } = fc2; item.fc2 = { ...mergeFc2(item.fc2, [[source || 'fc2db', data]]), checkedAt: fc2.checkedAt || Date.now() }; }
     item.updatedAt = Date.now();
-    // 항목 제목이 비었거나 품번뿐이거나 품번 없이 FC2 제목만이면 'FC2PPV 번호 제목'(supjav 탭과 같은 모양)
-    const t = String(item.title || '').trim();
-    if (fc2?.title && /^\d{6,10}$/.test(item.codeKey || '') && (!t || t === item.code || t === item.codeKey || t === fc2.title)) item.title = `FC2PPV ${item.codeKey} ${fc2.title}`;
     await this.db.commit({ items: [item] });
     return { saved: true };
   }
@@ -476,8 +472,6 @@ export class VaultService {
     const urlNew = !!url && merged.javtenUrl !== url; if (url) merged.javtenUrl = url;
     if (!changed && !urlNew) return { found: true, filled: 0 };
     merged.checkedAt = Date.now(); item.fc2 = merged; item.updatedAt = Date.now(); const base2 = merged;
-    const t = String(item.title || '').trim();
-    if (base2.title && (!t || t === item.code || t === item.codeKey)) item.title = `FC2PPV ${code} ${base2.title}`;
     await this.db.commit({ items: [item] });
     return { found: true, filled };
   }

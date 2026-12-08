@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import 'fake-indexeddb/auto';
 import { VaultDB } from '../extension/db.js';
+import { titleOf } from '../extension/code.js';
 import { VaultService } from '../extension/service.js';
 import { queryItems, readableExport, validateBackup } from '../extension/model.js';
 
@@ -276,12 +277,12 @@ test('supjav posts keep the page reading order: newest sort matches top-left to 
   assert.deepEqual(bySaved.map(i => i.supjav.id), ['200', '100', '300']);
   assert.ok(items.every(i => i.status === 'unread' && !i.tags.includes('supjav') && i.url.startsWith('https://supjav.com/') && i.sources.length === 0 && !i.warning));
   const newest = await f.service.list({ sort: 'newest', status: 'active' });
-  assert.deepEqual(newest.items.map(i => i.title), ['新しい', '中間', '古い'], 'newest = post date order');
+  assert.deepEqual(newest.items.map(titleOf), ['新しい', '中間', '古い'], 'newest = post date order');
   await f.service.mutate({ ids: [bySaved[0].id], action: 'delete' });
   const again = await f.service.addCollected({ posts: [...supjavPosts, { id: '400', url: 'https://supjav.com/ja/400.html', title: '最新', date: '2026-11-26' }, { id: '9', url: 'https://evil.invalid/9.html', title: 'x' }] });
   assert.deepEqual([again.added, again.skipped, again.verified], [1, 3, 4], 'existing (even trashed) URLs are not re-added; foreign URLs ignored');
   const top = await f.service.list({ sort: 'newest', status: 'active' });
-  assert.equal(top.items[0].title, '最新');
+  assert.equal(titleOf(top.items[0]), '最新');
   validateBackup(JSON.parse(JSON.stringify(await f.service.exportJSON())));
 });
 
@@ -397,7 +398,7 @@ test('list collection updates changed site fields (title/thumb/date) but keeps u
   const r = await f.service.addCollected({ posts: [{ id: '800', url: 'https://supjav.com/ja/800.html', title: 'new', thumb: 'https://img.supjav.com/new.jpg', date: '2026-11-02' }] });
   assert.deepEqual([r.added, r.updated, r.empty], [0, 1, 0]);
   const b = (await f.db.snapshot()).items[0];
-  assert.deepEqual([b.title, b.supjav.thumb, b.supjav.date, b.status, b.note], ['new', 'https://img.supjav.com/new.jpg', '2026-11-02', 'done', 'memo']);
+  assert.deepEqual([titleOf(b), b.supjav.thumb, b.supjav.date, b.status, b.note], ['new', 'https://img.supjav.com/new.jpg', '2026-11-02', 'done', 'memo']);
   assert.ok(b.tags.includes('mine') && !b.tags.includes('supjav'));
 });
 
@@ -465,7 +466,7 @@ test('setFc2: 제목이 품번뿐이면 FC2 제목으로, 다른 제목은 유�
   await f.service.setFc2({ id: 'b', fc2: { title: '다른 제목' } });
   const { items } = await f.db.snapshot();
   const a = items.find(i => i.id === 'code:4975150'), b = items.find(i => i.id === 'b');
-  assert.deepEqual([a.title, a.codeKey], ['FC2PPV 4975150 ※これは出会って（れんれん）', '4975150']);
+  assert.deepEqual([a.title, a.titleFrom, a.codeKey], ['※これは出会って（れんれん）', 'fc2db', '4975150']);
   assert.equal(b.title, 'FC2PPV 1234567 원래 제목');
 });
 
@@ -476,7 +477,7 @@ test('편집: 항목 칸 바꾸기, 직접 고친 FC2 칸은 재수집해도 유
   await f.service.mutate({ ids: ['e'], action: 'item', fields: { status: 'done', note: 'n', tags: ['a', 'a'], fc2: { title: '고친 제목', seller: { name: 'S', id: null }, edited: ['title', 'seller'] } } });
   await f.service.setFc2({ id: 'e', fc2: { title: '수집 제목', seller: { name: 'T', id: '1' }, tags: ['t'] } });
   const e = (await f.db.snapshot()).items.find(i => i.id === 'e');
-  assert.deepEqual([e.status, !!e.completedAt, e.note, e.tags, e.fc2.title, e.fc2.seller.name, e.tagFrom.t, e.codeKey], ['done', true, 'n', ['a', 't'], '고친 제목', 'S', ['fc2db'], '7654321']);
+  assert.deepEqual([e.status, !!e.completedAt, e.note, e.tags, e.title, e.fc2.seller.name, e.tagFrom.t, e.codeKey], ['done', true, 'n', ['a', 't'], '고친 제목', 'S', ['fc2db'], '7654321']);
   await assert.rejects(f.service.mutate({ ids: ['e'], action: 'item', fields: { status: 'x' } }), /상태/);
 });
 

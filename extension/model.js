@@ -59,7 +59,7 @@ export function queryItems(items, options = {}) {
   const got = SOURCES.download;
   const gotOk = i => options.got === 'download' ? got(i) : options.got === 'notdownload' ? !got(i) : true;
   // 출처를 뺀 조건(휴지통·상태·검색)
-  const pre = items.filter(i => (options.trash ? i.deletedAt !== null : i.deletedAt === null) && shown(i) && (!options.status || (options.status==='active' ? i.status!=='done' : i.status === options.status)) && (!q || `${i.title}
+  const pre = items.filter(i => (options.trash ? i.deletedAt !== null : i.deletedAt === null) && shown(i) && (!options.status || (options.status==='active' ? i.status!=='done' : i.status === options.status)) && (!q || `${i.title} ${Object.values(i.urlTitles || {}).join(" ")}
 ${i.url}
 ${i.note}
 ${i.tags.join(' ')}
