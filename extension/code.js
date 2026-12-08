@@ -11,6 +11,7 @@ const SITES = [
   ['PACO', ['pacopacomama', 'paco', 'パコパコママ']],
   ['CARIB', ['caribbeancom', 'caribbean', 'carib', 'カリビアンコム']],
   ['HEYZO', ['heyzo']],
+  ['HEYDOUGA', ['heydouga', 'hey動画', 'ヘイ動画']],
   ['TH', ['tokyohot', '東京熱']],
   ['FC2', ['fc2']],
 ];
@@ -24,12 +25,15 @@ export function extractCode(title = '', opts = {}) {
   // 사이트 주소(xxx.com, xxx.com@) 지우기
   const s = String(title).replace(/[\w.-]+\.(?:com|net|org|cc|tv|me|xyz|info|top|fun|vip|jp|cn)@?/gi, ' ');
   const flat = s.toLowerCase().replace(/[\s_.\-]/g, '');
-  const site = SITES.find(([, names]) => names.some(n => flat.includes(n)))?.[0];
+  let site = SITES.find(([, names]) => names.some(n => flat.includes(n)))?.[0];
+  // Heydouga 줄임 'hey-4080-2146'(docs/heydouga-plan.md)
+  if (!site && /(?:^|[^a-z])hey[\s_-]+\d{4}[\s_-]*\d{3,6}/i.test(s)) site = 'HEYDOUGA';
   let m;
   if (site === 'FC2') {
     const at = s.toLowerCase().indexOf('fc2');
     return (m = s.slice(at).match(/(?<!\d)\d{6,10}(?!\d)/)) ? m[0] : null;
   }
+  if (site === 'HEYDOUGA') return (m = s.match(/(?:heydouga|hey動画|ヘイ動画|hey)[\s_-]*(\d{4})[\s_-]*(?:ppv[\s_-]*)?(\d{3,6})(?!\d)/i)) ? `HEYDOUGA ${m[1]}-${m[2]}` : null;
   if (site === 'HEYZO') return (m = s.match(/heyzo[\s_-]*(\d{3,4})(?!\d)/i)) ? `HEYZO ${pad(m[1], 4)}` : null;
   if (site === 'TH') {
     const t = s.replace(/tokyo[\s_-]*hot|東京熱/gi, ' ');
