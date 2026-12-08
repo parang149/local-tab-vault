@@ -23,7 +23,7 @@ const pad = (n, w) => n.padStart(w, '0');
 // opts.general: 별칭 없을 때 일반 품번(ABC-123) 허용, opts.looseFc2: 이름 앞 6~10자리 숫자를 FC2로(서버 파일 스캔용)
 export function extractCode(title = '', opts = {}) {
   // 사이트 주소(xxx.com, xxx.com@) 지우기
-  const s = String(title).replace(/[\w.-]+\.(?:com|net|org|cc|tv|me|xyz|info|top|fun|vip|jp|cn)@?/gi, ' ');
+  const s = String(title).replace(/[\w.]+\.(?:com|net|org|cc|tv|me|xyz|info|top|fun|vip|jp|cn)@?/gi, ' ');
   const flat = s.toLowerCase().replace(/[\s_.\-]/g, '');
   let site = SITES.find(([, names]) => names.some(n => flat.includes(n)))?.[0];
   // Heydouga 줄임 'hey-4080-2146'(docs/heydouga-plan.md)
@@ -37,7 +37,7 @@ export function extractCode(title = '', opts = {}) {
   if (site === 'HEYZO') return (m = s.match(/heyzo[\s_-]*(\d{3,4})(?!\d)/i)) ? `HEYZO ${pad(m[1], 4)}` : null;
   if (site === 'TH') {
     const t = s.replace(/tokyo[\s_-]*hot|東京熱/gi, ' ');
-    return (m = t.match(/(?<![a-z0-9])([a-z]{1,8})[-_]?(\d{3,5})(?!\d)/i)) ? `${m[1].toLowerCase()}${m[2]}` : null;
+    return (m = t.match(/(?<![a-z0-9])([a-z]{1,16})[-_]?(\d{1,5})(?!\d)/i)) ? `${m[1].toLowerCase()}${m[2].length <= 2 ? m[2].padStart(4, '0') : m[2]}` : null;
   }
   if (site) {
     if (!(m = s.match(/(?<!\d)(\d{6})[_\- ](\d{2,4})(?!\d)/))) return null;
