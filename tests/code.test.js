@@ -76,3 +76,12 @@ test('applyCode: 일반 품번은 supjav 항목만', () => {
   const b = { title: 'RTX-4090 리뷰', url: 'https://example.com/' }; applyCode(b);
   assert.deepEqual([a.code, b.code], ['SONE-704', null]);
 });
+
+test('태그 칸 하나로 합치기(서버 unify_tags와 같은 규칙)', async () => {
+  const { unifyTags } = await import('../extension/code.js');
+  const m = { tags: ['supjav', 'mine'], tagsHidden: ['Gone'], fc2: { source: 'paipancon', tags: ['A', 'b', 'gone'], from: { tags: { A: ['fc2db', 'paipancon'] }, actors: {} } }, meta: { provider: 'JavBus', genres: ['a', 'C'] } };
+  assert.equal(unifyTags(m), true);
+  assert.deepEqual(m.tags, ['mine', 'A', 'b', 'C']);
+  assert.deepEqual(m.tagFrom, { mine: ['manual'], A: ['fc2db', 'paipancon', 'metatube:JavBus'], b: ['paipancon'], C: ['metatube:JavBus'] });
+  assert.equal(unifyTags(m), false);
+});

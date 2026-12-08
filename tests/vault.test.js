@@ -274,7 +274,7 @@ test('supjav posts keep the page reading order: newest sort matches top-left to 
   const { items } = await f.db.snapshot();
   const bySaved = [...items].sort((a, b) => a.createdAt - b.createdAt);
   assert.deepEqual(bySaved.map(i => i.supjav.id), ['200', '100', '300']);
-  assert.ok(items.every(i => i.status === 'unread' && i.tags[0] === 'supjav' && i.sources.length === 0 && !i.warning));
+  assert.ok(items.every(i => i.status === 'unread' && !i.tags.includes('supjav') && i.url.startsWith('https://supjav.com/') && i.sources.length === 0 && !i.warning));
   const newest = await f.service.list({ sort: 'newest', status: 'active' });
   assert.deepEqual(newest.items.map(i => i.title), ['新しい', '中間', '古い'], 'newest = post date order');
   await f.service.mutate({ ids: [bySaved[0].id], action: 'delete' });
@@ -383,7 +383,7 @@ test('capture reads supjav thumbnail/date from loaded post tabs only; discarded 
   assert.deepEqual(asked, [1], 'discarded and non-supjav tabs are not read');
   const by = Object.fromEntries((await f.db.snapshot()).items.map(i => [i.url, i]));
   assert.deepEqual(by['https://supjav.com/ja/500.html'].supjav, { id: '500', thumb: 'https://img.supjav.com/images/500.jpg', date: '2026-11-20' });
-  assert.ok(by['https://supjav.com/ja/500.html'].tags.includes('supjav'));
+  assert.ok(by['https://supjav.com/ja/500.html'].supjav?.id);
   assert.deepEqual(by['https://supjav.com/ja/600.html'].supjav, { id: '600', thumb: null, date: null });
   assert.equal(by['https://example.invalid/x'].supjav, undefined);
 });
@@ -398,7 +398,7 @@ test('list collection updates changed site fields (title/thumb/date) but keeps u
   assert.deepEqual([r.added, r.updated, r.empty], [0, 1, 0]);
   const b = (await f.db.snapshot()).items[0];
   assert.deepEqual([b.title, b.supjav.thumb, b.supjav.date, b.status, b.note], ['new', 'https://img.supjav.com/new.jpg', '2026-11-02', 'done', 'memo']);
-  assert.ok(b.tags.includes('mine') && b.tags.includes('supjav'));
+  assert.ok(b.tags.includes('mine') && !b.tags.includes('supjav'));
 });
 
 test('per-date number: full block from bottom, cut bottom continues above known, cut top only when date unnumbered', async () => {
@@ -476,7 +476,7 @@ test('편집: 항목 칸 바꾸기, 직접 고친 FC2 칸은 재수집해도 유
   await f.service.mutate({ ids: ['e'], action: 'item', fields: { status: 'done', note: 'n', tags: ['a', 'a'], fc2: { title: '고친 제목', seller: { name: 'S', id: null }, edited: ['title', 'seller'] } } });
   await f.service.setFc2({ id: 'e', fc2: { title: '수집 제목', seller: { name: 'T', id: '1' }, tags: ['t'] } });
   const e = (await f.db.snapshot()).items.find(i => i.id === 'e');
-  assert.deepEqual([e.status, !!e.completedAt, e.note, e.tags, e.fc2.title, e.fc2.seller.name, e.fc2.tags, e.codeKey], ['done', true, 'n', ['a'], '고친 제목', 'S', ['t'], '7654321']);
+  assert.deepEqual([e.status, !!e.completedAt, e.note, e.tags, e.fc2.title, e.fc2.seller.name, e.tagFrom.t, e.codeKey], ['done', true, 'n', ['a', 't'], '고친 제목', 'S', ['fc2db'], '7654321']);
   await assert.rejects(f.service.mutate({ ids: ['e'], action: 'item', fields: { status: 'x' } }), /상태/);
 });
 

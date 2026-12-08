@@ -6,7 +6,7 @@ import SuggestInput from './SuggestInput.vue'
 import type { SuggestLists } from './suggest'
 
 type Fc2 = Record<string, any>
-type Item = { id: string; supjav?: { thumb?: string } | null; title?: string; status?: string; note?: string; tags?: string[]; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
+type Item = { id: string; supjav?: { thumb?: string } | null; title?: string; status?: string; note?: string; tags?: string[]; tagFrom?: Record<string, string[]>; tagsHidden?: string[]; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
 const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null; imgSrc?: (u: string) => string }>()
 const sg = computed(() => props.suggest || null)
 const open = defineModel<boolean>('open', { required: true })
@@ -50,12 +50,12 @@ watch(() => [open.value, props.item] as const, ([o, i]) => {
   if (!o || !i) return
   const raw = infoOf(i), c = usable(raw) || {}
   const fc2 = isFc2.value
-  Object.assign(f, { title: i.title || '', status: i.status || 'unread', note: i.note || '', tags: (i.tags || []).join(', '), code: i.codeManual || '',
+  Object.assign(f, { title: i.title || '', status: i.status || 'unread', note: i.note || '', tags: (i.tags || []).filter(t => t !== 'supjav').join(', '), code: i.codeManual || '',
     filled: typeof raw?.filled === 'boolean' ? raw.filled : !!usable(raw),
     fTitle: c.title || '', date: c.date || '', duration: c.duration || '', mosaic: c.mosaic || '',
     seller: (fc2 ? c.seller?.name : c.maker) || '', label: c.label || '', series: c.series || '', homepage: c.homepage || '',
     actors: (c.actors || []).map((a: any) => typeof a === 'string' ? a : a.name).join(', '), makers: makerText(c.makerCodes),
-    fTags: ((fc2 ? c.tags : c.genres) || []).join(', '), thumb: c.thumb || '' })
+    thumb: c.thumb || '' })
   base = JSON.stringify(f)
   locks.clear(); for (const k of (raw?.edited || [])) locks.add(k); baseLocks = [...locks].sort().join()
   pickOpen.v = false
@@ -71,7 +71,19 @@ function submit() {
   if (f.title.trim() !== b.title.trim()) out.title = f.title.trim()
   if (f.status !== b.status) out.status = f.status
   if (f.note !== b.note) out.note = f.note
-  if (f.tags !== b.tags) out.tags = list(f.tags)
+  // 태그 칸 하나(docs/tags-unify-plan.md): 넣은 것 = 출처 '직접'(manual), 뺀 것 = tagsHidden(재수집해도 안 넣음)
+  if (f.tags !== b.tags) {
+    const now = list(f.tags), prev = list(b.tags), lc = (a: string[]) => a.map(x => x.toLowerCase())
+    const from: Record<string, string[]> = {}, hidden = new Map((i.tagsHidden || []).map(t => [t.toLowerCase(), t]))
+    for (const t of now) {
+      const k = Object.keys(i.tagFrom || {}).find(x => x.toLowerCase() === t.toLowerCase())
+      from[t] = k ? [...i.tagFrom![k]] : []
+      if (!lc(prev).includes(t.toLowerCase()) && !from[t].includes('manual')) from[t].push('manual')
+      hidden.delete(t.toLowerCase())
+    }
+    for (const t of prev) if (!lc(now).includes(t.toLowerCase())) hidden.set(t.toLowerCase(), t)
+    out.tags = now; out.tagFrom = from; out.tagsHidden = [...hidden.values()]
+  }
   if (f.code.trim() !== b.code.trim()) out.codeManual = f.code.trim() || null
   if (hasInfo.value) {
     const fc2 = isFc2.value
@@ -93,7 +105,6 @@ function submit() {
     }
     set('actors', fc2 ? list(f.actors).map(n => ({ name: n, id: (old.actors || []).find((a: any) => a.name === n)?.id ?? null })) : list(f.actors), f.actors !== b.actors)
     set('makerCodes', list(f.makers).map(s => { const m = /^(.*?)\s*\(([^)]*)\)$/.exec(s); return m ? { code: m[1], site: m[2] || null } : { code: s, site: null } }), f.makers !== b.makers)
-    set(fc2 ? 'tags' : 'genres', list(f.fTags), f.fTags !== b.fTags)
     set('thumb', f.thumb.trim() || null, f.thumb !== b.thumb)
     if (f.filled !== b.filled) { next.filled = f.filled; if (!f.filled) delete next.checkedAt; changed = true }
     if (changed) {
@@ -116,7 +127,7 @@ function submit() {
           <label>상태<USelect v-model="f.status" :items="STATUS" class="w-32" /></label>
           <label class="grow">품번 <small class="text-muted">비우면 제목에서 자동 (지금 {{ item?.code || '없음' }})</small><UInput v-model="f.code" maxlength="100" placeholder="직접 지정" /></label>
         </div>
-        <label>태그 <small class="text-muted">쉼표로 구분</small><SuggestInput v-model="f.tags" multi :items="sg?.tags" /></label>
+        <label>태그 <small class="text-muted">쉼표로 구분 · 모든 출처 합침, 뺀 태그는 재수집해도 안 들어옴</small><SuggestInput v-model="f.tags" multi :items="sg?.tags" /></label>
         <label>메모<UTextarea v-model="f.note" :rows="2" autoresize /></label>
         <template v-if="hasInfo">
           <h4>{{ isFc2 ? 'FC2 정보' : '작품 정보' }} <small class="text-muted">🔒 잠근 칸은 수집이 바꾸지 않음 (고친 칸은 자동으로 잠김)</small></h4>
@@ -135,7 +146,6 @@ function submit() {
           </div>
           <label><span class="lab">출연자<UButton type="button" size="xs" variant="ghost" :color="lk('actors') ? 'primary' : 'neutral'" :icon="lk('actors') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('actors') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('actors')" /><small class="text-muted">쉼표로 구분</small></span><SuggestInput v-model="f.actors" multi :items="sg?.actors" /></label>
           <label><span class="lab">판매원 품번<UButton type="button" size="xs" variant="ghost" :color="lk('makerCodes') ? 'primary' : 'neutral'" :icon="lk('makerCodes') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('makerCodes') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('makerCodes')" /><small class="text-muted">쉼표로 구분, 예: MFCS-213 (DMM)</small></span><UInput v-model="f.makers" /></label>
-          <label><span class="lab">{{ isFc2 ? 'FC2 태그' : '장르' }}<UButton type="button" size="xs" variant="ghost" :color="lk(K.tags) ? 'primary' : 'neutral'" :icon="lk(K.tags) ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk(K.tags) ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle(K.tags)" /><small class="text-muted">쉼표로 구분</small></span><SuggestInput v-model="f.fTags" multi :items="sg?.fTags" /></label>
           <div class="thumb-edit">
             <button v-if="f.thumb" type="button" class="thumb-now" title="눌러서 다른 출처 썸네일 고르기" @click="pickOpen.v = !pickOpen.v"><img :src="show(f.thumb)" alt="" referrerpolicy="no-referrer" /></button>
             <label class="grow"><span class="lab">썸네일 주소<UButton type="button" size="xs" variant="ghost" :color="lk('thumb') ? 'primary' : 'neutral'" :icon="lk('thumb') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('thumb') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('thumb')" /><UButton v-if="thumbs.length" type="button" size="xs" variant="soft" color="neutral" @click.prevent="pickOpen.v = !pickOpen.v">출처별 고르기 ({{ thumbs.length }})</UButton></span><UInput v-model="f.thumb" maxlength="500" placeholder="https://…" /></label>
@@ -146,6 +156,7 @@ function submit() {
           <label v-if="!isFc2"><span class="lab">작품 페이지 주소<UButton type="button" size="xs" variant="ghost" :color="lk('homepage') ? 'primary' : 'neutral'" :icon="lk('homepage') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('homepage') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('homepage')" /></span><UInput v-model="f.homepage" maxlength="500" placeholder="https://…" /></label>
         </template>
         <div class="actions">
+          <slot name="extra" />
           <UButton type="button" variant="ghost" color="neutral" @click="open = false">취소</UButton>
           <UButton type="submit" :loading="busy">저장</UButton>
         </div>

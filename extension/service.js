@@ -18,7 +18,9 @@ function applyEdit(i, f, now) {
   }
   if ('status' in f) { check(Object.hasOwn(STATUSES, f.status), '상태를 확인하세요.'); if (f.status === 'done' && i.status !== 'done') i.completedAt = now; i.status = f.status; }
   if ('note' in f) { check(str(f.note, 100000), '메모를 확인하세요.'); i.note = f.note; }
-  if ('tags' in f) { check(Array.isArray(f.tags) && f.tags.length <= 100 && f.tags.every(t => str(t, 200)), '태그를 확인하세요.'); i.tags = [...new Set(f.tags)]; }
+  if ('tags' in f) { check(Array.isArray(f.tags) && f.tags.length <= 300 && f.tags.every(t => str(t, 200)), '태그를 확인하세요.'); i.tags = [...new Set(f.tags)]; }
+  if ('tagFrom' in f) { check(f.tagFrom && typeof f.tagFrom === 'object' && !Array.isArray(f.tagFrom) && Object.keys(f.tagFrom).length <= 300, '태그 출처를 확인하세요.'); i.tagFrom = f.tagFrom; }
+  if ('tagsHidden' in f) { check(Array.isArray(f.tagsHidden) && f.tagsHidden.length <= 300 && f.tagsHidden.every(t => str(t, 200)), '뺀 태그를 확인하세요.'); i.tagsHidden = f.tagsHidden; }
   if ('codeManual' in f) { check(f.codeManual === null || str(f.codeManual, 100), '품번을 확인하세요.'); i.codeManual = f.codeManual?.trim() || null; }
   if ('fc2' in f) { check(f.fc2 === null || (typeof f.fc2 === 'object' && !Array.isArray(f.fc2)), 'FC2 정보를 확인하세요.'); if (f.fc2 === null) delete i.fc2; else i.fc2 = f.fc2; }
   if ('meta' in f) { check(f.meta === null || (typeof f.meta === 'object' && !Array.isArray(f.meta)), '작품 정보를 확인하세요.'); if (f.meta === null) delete i.meta; else i.meta = f.meta; }

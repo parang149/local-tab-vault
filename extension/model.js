@@ -12,7 +12,7 @@ export function sameTab(s, t) { return t && !t.incognito && t.id === s.tabId && 
 export function newItem(s, now, id = crypto.randomUUID()) {
   return { id, url: s.url, title: s.title, status: 'unread', note: '', tags: [], createdAt: now, updatedAt: now, lastViewedAt: null, completedAt: null, deletedAt: null, warning: restricted(s.url), sources: [s] };
 }
-export const isSupjav = i => i.tags.includes('supjav') || i.url.startsWith('https://supjav.com/');
+export const isSupjav = i => i.tags.includes('supjav') || i.url.startsWith('https://supjav.com/') || !!i.supjav?.id;
 // 최신순 = 포스트 날짜순. 같은 날짜: 둘 다 날짜별 번호(seq, 그날 먼저 올라온 글이 1)면 큰 것부터, 둘 다 목록 수집 항목이면 저장 시각(예전 수집의 화면 순서), 아니면 글 번호 큰 것부터.
 // 포스트 날짜 없는 항목은 맨 뒤에 저장 시각 최신순. WEBUI TapsPane에도 같은 규칙.
 export function newestCompare(a, b) {

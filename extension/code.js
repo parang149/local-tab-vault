@@ -69,6 +69,35 @@ export function extractCode(title = '', opts = {}) {
 export const codeKey = code => (code ? String(code).toUpperCase().replaceAll('-', '') : null);
 
 // 항목에 code·codeKey를 채운다 (직접 입력한 codeManual이 있으면 그것을 우선). 바뀌었으면 true.
+// 태그 칸 하나(docs/tags-unify-plan.md, 서버 vault unify_tags와 같은 규칙): 예전 fc2.tags(+from.tags)·meta.genres·출처 없는 태그 → tags + tagFrom, supjav 표시 뺌, tagsHidden은 안 넣음
+export function unifyTags(m) {
+  const arr = v => Array.isArray(v) ? v.filter(x => typeof x === 'string') : [];
+  const tags = arr(m.tags), from = m.tagFrom && typeof m.tagFrom === 'object' ? m.tagFrom : {};
+  const f = m.fc2 && typeof m.fc2 === 'object' ? m.fc2 : null, x = m.meta && typeof m.meta === 'object' ? m.meta : null;
+  const old = (f && ('tags' in f || f.from?.tags)) || (x && 'genres' in x);
+  if (!old && !tags.some(t => t.toLowerCase() === 'supjav' || !Object.hasOwn(from, t))) return false;
+  const hidden = arr(m.tagsHidden).map(t => t.trim().toLowerCase()), out = [];
+  const add = (name, src) => {
+    const n = String(name).trim(); if (!n || n.toLowerCase() === 'supjav' || hidden.includes(n.toLowerCase())) return;
+    let e = out.find(o => o.n.toLowerCase() === n.toLowerCase()); if (!e) out.push(e = { n, s: [] });
+    if (!e.s.includes(src)) e.s.push(src);
+  };
+  for (const t of tags) { const s = arr(from[t]); if (s.length) s.forEach(v => add(t, v)); else add(t, 'manual'); }
+  if (f) {
+    const ed = arr(f.edited).includes('tags'), base = f.source || 'fc2db', ft = f.from?.tags || {};
+    for (const t of arr(f.tags)) { const s = arr(ft[t]); if (ed) add(t, 'manual'); else if (s.length) s.forEach(v => add(t, v)); else add(t, base); }
+    delete f.tags; if (f.from) { delete f.from.tags; if (!Object.keys(f.from).length) delete f.from; }
+    if (Array.isArray(f.edited)) f.edited = f.edited.filter(v => v !== 'tags');
+  }
+  if (x) {
+    const src = arr(x.edited).includes('genres') ? 'manual' : x.provider ? `metatube:${x.provider}` : 'metatube';
+    for (const g of arr(x.genres)) add(g, src);
+    delete x.genres; if (Array.isArray(x.edited)) x.edited = x.edited.filter(v => v !== 'genres');
+  }
+  m.tags = out.map(o => o.n); m.tagFrom = Object.fromEntries(out.map(o => [o.n, o.s]));
+  return true;
+}
+
 export function applyCode(item) {
   if (!item || typeof item !== 'object') return false;
   // 탭 잠자기 확장이 제목 앞에 붙이는 💤 떼기
