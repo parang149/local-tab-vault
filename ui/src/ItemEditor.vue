@@ -7,7 +7,7 @@ import type { SuggestLists } from './suggest'
 
 type Fc2 = Record<string, any>
 type Item = { id: string; supjav?: { thumb?: string } | null; title?: string; status?: string; note?: string; tags?: string[]; tagFrom?: Record<string, string[]>; tagsHidden?: string[]; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
-const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null; imgSrc?: (u: string) => string }>()
+const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null; imgSrc?: (u: string) => string; frames?: string[] }>()
 const sg = computed(() => props.suggest || null)
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ save: [fields: Record<string, any>] }>()
@@ -28,7 +28,7 @@ const K = computed(() => ({ seller: isFc2.value ? 'seller' : 'maker', tags: isFc
 const mosaicItems = computed(() => [{ label: '비움', value: '-' }, { label: 'あり', value: 'あり' }, { label: 'なし', value: 'なし' }, ...(f.mosaic && !['あり', 'なし'].includes(f.mosaic) ? [{ label: f.mosaic, value: f.mosaic }] : [])])
 const mosaicSel = computed({ get: () => f.mosaic || '-', set: (v: string) => { f.mosaic = v === '-' ? '' : v } })
 // 썸네일 고르기: 출처별로 모아 둔 주소(fc2.thumbs) + 지금 썸네일 + supjav·MetaTube
-const SRC: Record<string, string> = { fc2db: 'FC2DB', paipancon: 'paipancon', fc2: 'FC2(MetaTube·공식)', javten: 'FC2HUB', supjav: 'supjav', metatube: 'MetaTube', now: '지금 썸네일' }
+const SRC: Record<string, string> = { fc2db: 'FC2DB', paipancon: 'paipancon', fc2: 'FC2(MetaTube·공식)', javten: 'FC2HUB', supjav: 'supjav', metatube: 'MetaTube', now: '지금 썸네일', f10: '영상 10%', f20: '영상 20%', f30: '영상 30%', f50: '영상 50%', f70: '영상 70%' }
 const thumbs = computed(() => {
   const i = props.item; if (!i) return []
   const c = infoOf(i) || {}; const out: { src: string; url: string }[] = []
@@ -36,6 +36,7 @@ const thumbs = computed(() => {
   for (const [k, u] of Object.entries(c.thumbs || {})) add(k, u)
   add('now', c.thumb); add('supjav', i.supjav?.thumb)
   if (!isFc2.value) { add('metatube', i.meta?.thumb); add('metatube', i.meta?.cover) }
+  for (const u of props.frames || []) add('f' + (u.match(/(\d+)$/)?.[1] || ''), u)
   return out
 })
 const pickOpen = reactive({ v: false })
