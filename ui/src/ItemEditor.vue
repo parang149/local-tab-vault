@@ -7,7 +7,7 @@ import type { SuggestLists } from './suggest'
 
 type Fc2 = Record<string, any>
 type Item = { id: string; supjav?: { thumb?: string } | null; title?: string; titleFrom?: string; urlTitles?: Record<string, string>; url?: string; status?: string; note?: string; tags?: string[]; tagFrom?: Record<string, string[]>; tagsHidden?: string[]; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
-const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null; imgSrc?: (u: string) => string; frameBase?: string; uploadUrl?: string }>()
+const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null; imgSrc?: (u: string) => string; frameBase?: string; uploadUrl?: string; fetchUrl?: (url: string) => Promise<void> }>()
 const sg = computed(() => props.suggest || null)
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ save: [fields: Record<string, any>]; clearFrames: []; uploaded: [] }>()
@@ -28,7 +28,7 @@ const K = computed(() => ({ seller: isFc2.value ? 'seller' : 'maker', tags: isFc
 const mosaicItems = computed(() => [{ label: '비움', value: '-' }, { label: 'あり', value: 'あり' }, { label: 'なし', value: 'なし' }, ...(f.mosaic && !['あり', 'なし'].includes(f.mosaic) ? [{ label: f.mosaic, value: f.mosaic }] : [])])
 const mosaicSel = computed({ get: () => f.mosaic || '-', set: (v: string) => { f.mosaic = v === '-' ? '' : v } })
 // 썸네일 고르기: 출처별로 모아 둔 주소(fc2.thumbs) + 지금 썸네일 + supjav·MetaTube
-const SRC: Record<string, string> = { fc2db: 'FC2DB', paipancon: 'paipancon', fc2: 'FC2(MetaTube·공식)', javten: 'FC2HUB', supjav: 'supjav', metatube: 'MetaTube', now: '지금 썸네일' }
+const SRC: Record<string, string> = { fc2db: 'FC2DB', paipancon: 'paipancon', fc2: 'FC2(MetaTube·공식)', javten: 'FC2HUB', supjav: 'supjav', metatube: 'MetaTube', now: '지금 썸네일', page: '작품 페이지' }
 const thumbs = computed(() => {
   const i = props.item; if (!i) return []
   const c = infoOf(i) || {}; const out: { src: string; url: string }[] = []
@@ -50,6 +50,14 @@ function genFrames() {
 watch(open, o => { if (!o && framePcts.value.length) { emit('clearFrames'); framePcts.value = [] } })
 const srcLabel = (s: string) => /^f\d+$/.test(s) ? `영상 ${s.slice(1)}%` : SRC[s] || s
 const show = (u: string) => u.startsWith('upload:') && props.uploadUrl ? `${props.uploadUrl.replace(/\/upload$/, '')}?v=${u.slice(7)}` : props.imgSrc ? props.imgSrc(u) : u
+// 작품 페이지 주소로 가져오기(docs/url-fetch-plan.md): 부모가 서버 호출·다시 읽기
+const pageUrl = ref(''), urlBusy = ref(false)
+const lastPage = computed(() => { const i = props.item; return (i && (infoOf(i) as any)?.pageUrl) || '' })
+async function runFetch() {
+  const u = pageUrl.value.trim(); if (!u || !props.fetchUrl || urlBusy.value) return
+  urlBusy.value = true
+  try { await props.fetchUrl(u); pageUrl.value = '' } finally { urlBusy.value = false }
+}
 // 썸네일 직접 올리기: 서버가 대표 썸네일로 저장·잠금(thumb = upload:{ms}), 편집 창 칸도 그 값으로
 const upBusy = ref(false), upErr = ref(''), upInput = ref<HTMLInputElement | null>(null)
 async function upload(e: Event) {
@@ -156,6 +164,7 @@ function submit() {
         <label>메모<UTextarea v-model="f.note" :rows="2" autoresize /></label>
         <template v-if="hasInfo">
           <h4>{{ isFc2 ? 'FC2 정보' : '작품 정보' }} <small class="text-muted">🔒 잠근 칸은 수집이 바꾸지 않음 (고친 칸은 자동으로 잠김)</small></h4>
+          <label v-if="fetchUrl">작품 페이지 주소로 가져오기<span class="url-row"><UInput v-model="pageUrl" maxlength="2000" placeholder="https://fc2db.net/work/… · JavBus·FANZA 등 작품 페이지" class="grow" @keydown.enter.prevent="runFetch" /><UButton type="button" icon="i-lucide-download" :loading="urlBusy" :disabled="!pageUrl.trim()" @click="runFetch">가져오기</UButton></span><small class="text-muted">가져온 값으로 덮어씀(잠근 칸·직접 넣은 제목 빼고, 출연자·태그는 합침). 고치던 칸은 새로 채워짐<template v-if="lastPage"> · 지난번: <a :href="lastPage" target="_blank" rel="noreferrer" class="underline">{{ lastPage.replace(/^https?:\/\//, '').slice(0, 60) }}</a></template></small></label>
           <label class="checkbox"><USwitch v-model="f.filled" />DB 정보 채워짐 <small class="text-muted">{{ f.filled ? "'DB 정보 없음'에서 빠지고 다시 가져오지 않음" : "'DB 정보 없음'에 나오고 다음 수집 때 다시 가져옴" }}</small></label>
           <small v-if="held" class="text-muted">지금은 정보 없음(보류·못 찾음)입니다. 칸에 넣으면 그 값으로 정보를 만듭니다.</small>
           <div class="row">
@@ -201,6 +210,7 @@ function submit() {
 .lab{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .lock{padding:2px}
 .thumb-edit{display:flex;gap:10px;align-items:end}
+.url-row{display:flex;gap:6px}
 .up-err{display:block;color:var(--ui-error);font-size:.8rem}
 .thumb-now{flex:none;width:96px;border-radius:6px;overflow:hidden;border:1px solid var(--ui-border)}
 .thumb-now img,.thumb-pick img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
