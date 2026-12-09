@@ -38,12 +38,13 @@ export function mergeFc2(old, parts, { fill = false } = {}) {
 }
 
 // 제목·태그는 fc2 안에 안 남기고 항목 칸으로 바로(서버 vault add_tags·set_title과 같은 규칙)
-// 태그: tags 뒤에 더하고 tagFrom에 출처, 빼 둔 태그(tagsHidden)는 안 넣음, 대소문자 무시
+// 태그: tags 뒤에 더하고 tagFrom에 출처, 태그 잠금(tagsLocked)이면 안 바꿈, 대소문자 무시
 export function addTags(item, src, tags) {
   const low = s => String(s).trim().toLowerCase();
-  const hidden = (item.tagsHidden || []).map(low), list = [...(item.tags || [])], from = { ...(item.tagFrom || {}) };
+  if (item.tagsLocked === true) return;
+  const list = [...(item.tags || [])], from = { ...(item.tagFrom || {}) };
   for (const t0 of Array.isArray(tags) ? tags : []) {
-    const t = String(t0 || '').trim(); if (!t || hidden.includes(low(t))) continue;
+    const t = String(t0 || '').trim(); if (!t) continue;
     let name = list.find(x => low(x) === low(t)); if (!name) { name = t; list.push(t); }
     from[name] = [...new Set([...(from[name] || []), src])];
   }
@@ -52,7 +53,7 @@ export function addTags(item, src, tags) {
 // 제목: 직접 넣은 제목은 그대로, FC2 출처가 MetaTube보다 먼저
 export function setTitle(item, src, t0) {
   const t = String(t0 || '').trim(), from = item.titleFrom || '';
-  if (!t || from === 'manual' || (src.startsWith('metatube') && from && !from.startsWith('metatube'))) return;
+  if (!t || from === 'manual' || item.titleLocked === true || (src.startsWith('metatube') && from && !from.startsWith('metatube'))) return;
   item.title = t; item.titleFrom = src;
 }
 // 출처별 결과 [[출처, {title, tags}]…]를 항목에: 앞 출처 제목이 먼저, fill(FC2HUB)이면 제목은 비었을 때만

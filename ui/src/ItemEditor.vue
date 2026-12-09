@@ -6,7 +6,7 @@ import SuggestInput from './SuggestInput.vue'
 import type { SuggestLists } from './suggest'
 
 type Fc2 = Record<string, any>
-type Item = { id: string; supjav?: { thumb?: string } | null; title?: string; titleFrom?: string; urlTitles?: Record<string, string>; url?: string; status?: string; note?: string; tags?: string[]; tagFrom?: Record<string, string[]>; tagsHidden?: string[]; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
+type Item = { id: string; supjav?: { thumb?: string } | null; title?: string; titleFrom?: string; urlTitles?: Record<string, string>; url?: string; status?: string; note?: string; tags?: string[]; tagFrom?: Record<string, string[]>; tagsLocked?: boolean; titleLocked?: boolean; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
 const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null; imgSrc?: (u: string) => string; frameBase?: string; uploadUrl?: string; fetchUrl?: (url: string) => Promise<void> }>()
 const sg = computed(() => props.suggest || null)
 const open = defineModel<boolean>('open', { required: true })
@@ -23,6 +23,10 @@ const locks = reactive(new Set<string>())
 let baseLocks = ''
 const lk = (k: string) => locks.has(k)
 const toggle = (k: string) => { if (locks.has(k)) locks.delete(k); else locks.add(k) }
+// 제목·태그 잠금(항목 칸 titleLocked·tagsLocked): 잠그면 수집·주소로 가져오기가 안 바꿈, 고치면 자동으로 잠금
+const ilocks = reactive(new Set<string>())
+const itoggle = (k: string) => { if (ilocks.has(k)) ilocks.delete(k); else ilocks.add(k) }
+watch(() => [f.title, f.tags] as const, ([t, g]) => { if (!base) return; const b = JSON.parse(base); if (t !== b.title) { if (t.trim()) ilocks.add('title'); else ilocks.delete('title') } if (g !== b.tags) ilocks.add('tags') })
 const K = computed(() => ({ seller: isFc2.value ? 'seller' : 'maker', tags: isFc2.value ? 'tags' : 'genres' }))
 // 모자이크: あり / なし / 비움(USelect는 빈 값을 못 써서 '-')
 const mosaicItems = computed(() => [{ label: '비움', value: '-' }, { label: 'あり', value: 'あり' }, { label: 'なし', value: 'なし' }, ...(f.mosaic && !['あり', 'なし'].includes(f.mosaic) ? [{ label: f.mosaic, value: f.mosaic }] : [])])
@@ -90,6 +94,7 @@ watch(() => [open.value, props.item] as const, ([o, i]) => {
     thumb: c.thumb || '' })
   base = JSON.stringify(f)
   locks.clear(); for (const k of (raw?.edited || [])) locks.add(k); baseLocks = [...locks].sort().join()
+  ilocks.clear(); if (i.titleLocked) ilocks.add('title'); if (i.tagsLocked) ilocks.add('tags')
   pickOpen.v = false
 }, { immediate: true })
 const pageTitle = computed(() => { const u = props.item?.urlTitles; return u ? (u[props.item?.url || ''] || Object.values(u)[0] || '') : '' })
@@ -105,19 +110,19 @@ function submit() {
   if (f.title.trim() !== b.title.trim()) { out.title = f.title.trim(); out.titleFrom = out.title ? 'manual' : null }
   if (f.status !== b.status) out.status = f.status
   if (f.note !== b.note) out.note = f.note
-  // 태그 칸 하나(docs/tags-unify-plan.md): 넣은 것 = 출처 '직접'(manual), 뺀 것 = tagsHidden(재수집해도 안 넣음)
+  // 태그 칸 하나(docs/tags-unify-plan.md): 넣은 것 = 출처 '직접'(manual), 뺀 것은 그냥 지움(다시 안 들어오게 하려면 태그 잠금)
   if (f.tags !== b.tags) {
     const now = list(f.tags), prev = list(b.tags), lc = (a: string[]) => a.map(x => x.toLowerCase())
-    const from: Record<string, string[]> = {}, hidden = new Map((i.tagsHidden || []).map(t => [t.toLowerCase(), t]))
+    const from: Record<string, string[]> = {}
     for (const t of now) {
       const k = Object.keys(i.tagFrom || {}).find(x => x.toLowerCase() === t.toLowerCase())
       from[t] = k ? [...i.tagFrom![k]] : []
       if (!lc(prev).includes(t.toLowerCase()) && !from[t].includes('manual')) from[t].push('manual')
-      hidden.delete(t.toLowerCase())
     }
-    for (const t of prev) if (!lc(now).includes(t.toLowerCase())) hidden.set(t.toLowerCase(), t)
-    out.tags = now; out.tagFrom = from; out.tagsHidden = [...hidden.values()]
+    out.tags = now; out.tagFrom = from
   }
+  if (ilocks.has('tags') !== !!i.tagsLocked) out.tagsLocked = ilocks.has('tags')
+  if (ilocks.has('title') !== !!i.titleLocked) out.titleLocked = ilocks.has('title')
   if (f.code.trim() !== b.code.trim()) out.codeManual = f.code.trim() || null
   if (hasInfo.value) {
     const fc2 = isFc2.value
@@ -155,12 +160,12 @@ function submit() {
     <template #body>
       <form class="item-edit" @submit.prevent="submit">
         <h4>기본</h4>
-        <label>제목<UInput v-model="f.title" maxlength="2000" :placeholder="pageTitle || '비우면 DB에서 가져온 제목'" /><small class="text-muted">직접 넣으면 재수집해도 안 바뀜. 비우면 DB 제목 → 페이지 제목<template v-if="titleSrc"> · 지금: {{ titleSrc }}</template></small></label>
+        <label><span class="lab">제목<UButton type="button" size="xs" variant="ghost" :color="ilocks.has('title') ? 'primary' : 'neutral'" :icon="ilocks.has('title') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="ilocks.has('title') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="itoggle('title')" /></span><UInput v-model="f.title" maxlength="2000" :placeholder="pageTitle || '비우면 DB에서 가져온 제목'" /><small class="text-muted">직접 넣거나 잠그면 재수집해도 안 바뀜. 비우면 DB 제목 → 페이지 제목<template v-if="titleSrc"> · 지금: {{ titleSrc }}</template></small></label>
         <div class="row">
           <label>상태<USelect v-model="f.status" :items="STATUS" class="w-32" /></label>
           <label class="grow">품번 <small class="text-muted">비우면 제목에서 자동 (지금 {{ item?.code || '없음' }})</small><UInput v-model="f.code" maxlength="100" placeholder="직접 지정" /></label>
         </div>
-        <label>태그 <small class="text-muted">쉼표로 구분 · 모든 출처 합침, 뺀 태그는 재수집해도 안 들어옴</small><SuggestInput v-model="f.tags" multi :items="sg?.tags" /></label>
+        <label><span class="lab">태그<UButton type="button" size="xs" variant="ghost" :color="ilocks.has('tags') ? 'primary' : 'neutral'" :icon="ilocks.has('tags') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="ilocks.has('tags') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="itoggle('tags')" /></span><small class="text-muted">쉼표로 구분 · 모든 출처 합침 · 잠그면 재수집해도 안 바뀜</small><SuggestInput v-model="f.tags" multi :items="sg?.tags" /></label>
         <label>메모<UTextarea v-model="f.note" :rows="2" autoresize /></label>
         <template v-if="hasInfo">
           <h4>{{ isFc2 ? 'FC2 정보' : '작품 정보' }} <small class="text-muted">🔒 잠근 칸은 수집이 바꾸지 않음 (고친 칸은 자동으로 잠김)</small></h4>

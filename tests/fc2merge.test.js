@@ -24,9 +24,11 @@ test('출연자 번호를 출처별로 기록(기존 값 유지, 이름 대소�
   assert.deepEqual(d.actorIds, { A: { paipancon: '9', fc2db: '1' }, B: { paipancon: '2' } });
 });
 
-test('제목·태그는 항목 칸으로 바로: 앞 출처 제목, 직접 넣은 제목·빼 둔 태그는 그대로', () => {
-  const it = { title: '', tags: ['t1'], tagFrom: { t1: ['manual'] }, tagsHidden: ['X'] };
+test('제목·태그는 항목 칸으로 바로: 앞 출처 제목, 직접 넣은 제목·잠근 제목·태그는 그대로', () => {
+  const it = { title: '', tags: ['t1'], tagFrom: { t1: ['manual'] } };
   intoItem(it, [['fc2db', { title: 'DB', tags: ['T1', 'x'] }], ['paipancon', { title: 'PP', tags: ['t3'] }]]);
-  assert.deepEqual([it.title, it.titleFrom, it.tags, it.tagFrom], ['DB', 'fc2db', ['t1', 't3'], { t1: ['manual', 'fc2db'], t3: ['paipancon'] }]);
+  assert.deepEqual([it.title, it.titleFrom, it.tags, it.tagFrom], ['DB', 'fc2db', ['t1', 'x', 't3'], { t1: ['manual', 'fc2db'], x: ['fc2db'], t3: ['paipancon'] }]);
   it.title = '내 제목'; it.titleFrom = 'manual'; intoItem(it, [['fc2db', { title: '새' }]]); assert.equal(it.title, '내 제목');
+  const l = { title: '옛', titleFrom: 'fc2db', titleLocked: true, tags: ['a'], tagsLocked: true };
+  intoItem(l, [['paipancon', { title: '새', tags: ['b'] }]]); assert.deepEqual([l.title, l.tags], ['옛', ['a']]);
 });
