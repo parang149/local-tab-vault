@@ -7,10 +7,10 @@ import type { SuggestLists } from './suggest'
 
 type Fc2 = Record<string, any>
 type Item = { id: string; supjav?: { thumb?: string } | null; title?: string; titleFrom?: string; urlTitles?: Record<string, string>; url?: string; status?: string; note?: string; tags?: string[]; tagFrom?: Record<string, string[]>; tagsHidden?: string[]; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
-const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null; imgSrc?: (u: string) => string; frameBase?: string }>()
+const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null; imgSrc?: (u: string) => string; frameBase?: string; uploadUrl?: string }>()
 const sg = computed(() => props.suggest || null)
 const open = defineModel<boolean>('open', { required: true })
-const emit = defineEmits<{ save: [fields: Record<string, any>]; clearFrames: [] }>()
+const emit = defineEmits<{ save: [fields: Record<string, any>]; clearFrames: []; uploaded: [] }>()
 
 const STATUS = [{ value: 'unread', label: '미확인' }, { value: 'reviewing', label: '확인 중' }, { value: 'done', label: '완료' }]
 const list = (s: string) => [...new Set(s.split(/[,，\n]/).map(x => x.trim()).filter(Boolean))]
@@ -49,7 +49,21 @@ function genFrames() {
 }
 watch(open, o => { if (!o && framePcts.value.length) { emit('clearFrames'); framePcts.value = [] } })
 const srcLabel = (s: string) => /^f\d+$/.test(s) ? `영상 ${s.slice(1)}%` : SRC[s] || s
-const show = (u: string) => props.imgSrc ? props.imgSrc(u) : u
+const show = (u: string) => u.startsWith('upload:') && props.uploadUrl ? `${props.uploadUrl.replace(/\/upload$/, '')}?v=${u.slice(7)}` : props.imgSrc ? props.imgSrc(u) : u
+// 썸네일 직접 올리기: 서버가 대표 썸네일로 저장·잠금(thumb = upload:{ms}), 편집 창 칸도 그 값으로
+const upBusy = ref(false), upErr = ref(''), upInput = ref<HTMLInputElement | null>(null)
+async function upload(e: Event) {
+  const el = e.target as HTMLInputElement, file = el.files?.[0]; el.value = ''
+  if (!file || !props.uploadUrl) return
+  if (file.size > 10 << 20) { upErr.value = '10MB까지 올릴 수 있습니다.'; return }
+  upBusy.value = true; upErr.value = ''
+  try {
+    const r = await fetch(props.uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'x-hitomi-request': '1' }, body: file })
+    const j = await r.json().catch(() => null)
+    if (!r.ok) { upErr.value = j?.error || `올리지 못했습니다 (${r.status})`; return }
+    f.thumb = j.thumb; locks.add('thumb'); pickOpen.v = false; emit('uploaded')
+  } catch (x) { upErr.value = String(x) } finally { upBusy.value = false }
+}
 function pick(u: string) { f.thumb = u; pickOpen.v = false }
 const isFc2 = computed(() => /^\d{6,10}$/.test(props.item?.codeKey || '') || !!props.item?.fc2)
 // 작품 정보 칸: FC2 품번은 fc2, 그 밖(MetaTube)은 meta
@@ -158,7 +172,8 @@ function submit() {
           <label><span class="lab">판매원 품번<UButton type="button" size="xs" variant="ghost" :color="lk('makerCodes') ? 'primary' : 'neutral'" :icon="lk('makerCodes') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('makerCodes') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('makerCodes')" /><small class="text-muted">쉼표로 구분, 예: MFCS-213 (DMM)</small></span><UInput v-model="f.makers" /></label>
           <div class="thumb-edit">
             <button v-if="f.thumb" type="button" class="thumb-now" title="눌러서 다른 출처 썸네일 고르기" @click="pickOpen.v = !pickOpen.v"><img :src="show(f.thumb)" alt="" referrerpolicy="no-referrer" /></button>
-            <label class="grow"><span class="lab">썸네일 주소<UButton type="button" size="xs" variant="ghost" :color="lk('thumb') ? 'primary' : 'neutral'" :icon="lk('thumb') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('thumb') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('thumb')" /><UButton v-if="thumbs.length" type="button" size="xs" variant="soft" color="neutral" @click.prevent="pickOpen.v = !pickOpen.v">출처별 고르기 ({{ thumbs.length }})</UButton><UButton v-if="frameBase" type="button" size="xs" variant="soft" color="neutral" icon="i-lucide-film" @click.prevent="genFrames">{{ framePcts.length ? '썸네일 다시 생성' : '썸네일 생성' }}</UButton></span><UInput v-model="f.thumb" maxlength="500" placeholder="https://…" /></label>
+            <label class="grow"><span class="lab">썸네일 주소<UButton type="button" size="xs" variant="ghost" :color="lk('thumb') ? 'primary' : 'neutral'" :icon="lk('thumb') ? 'i-lucide-lock' : 'i-lucide-lock-open'" :title="lk('thumb') ? '잠김: 수집이 안 바꿈 (누르면 풀림)' : '잠그기: 수집이 안 바꿈'" class="lock" @click.prevent="toggle('thumb')" /><UButton v-if="thumbs.length" type="button" size="xs" variant="soft" color="neutral" @click.prevent="pickOpen.v = !pickOpen.v">출처별 고르기 ({{ thumbs.length }})</UButton><UButton v-if="frameBase" type="button" size="xs" variant="soft" color="neutral" icon="i-lucide-film" @click.prevent="genFrames">{{ framePcts.length ? '썸네일 다시 생성' : '썸네일 생성' }}</UButton><UButton v-if="uploadUrl" type="button" size="xs" variant="soft" color="neutral" icon="i-lucide-upload" :loading="upBusy" @click.prevent="upInput?.click()">썸네일 올리기</UButton></span><span v-if="upErr" class="up-err">{{ upErr }}</span><UInput v-model="f.thumb" maxlength="500" placeholder="https://…" /></label>
+            <input v-if="uploadUrl" ref="upInput" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden @change="upload" />
           </div>
           <div v-if="pickOpen.v" class="thumb-pick">
             <button v-for="t in thumbs" :key="t.url" type="button" :class="{ on: t.url === f.thumb }" :title="t.url" @click="pick(t.url)"><img :src="show(t.url)" alt="" referrerpolicy="no-referrer" loading="lazy" /><span>{{ srcLabel(t.src) }}</span></button>
@@ -186,6 +201,7 @@ function submit() {
 .lab{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .lock{padding:2px}
 .thumb-edit{display:flex;gap:10px;align-items:end}
+.up-err{display:block;color:var(--ui-error);font-size:.8rem}
 .thumb-now{flex:none;width:96px;border-radius:6px;overflow:hidden;border:1px solid var(--ui-border)}
 .thumb-now img,.thumb-pick img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
 .thumb-pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
