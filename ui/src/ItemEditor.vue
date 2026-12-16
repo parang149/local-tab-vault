@@ -6,7 +6,7 @@ import SuggestInput from './SuggestInput.vue'
 import type { SuggestLists } from './suggest'
 
 type Fc2 = Record<string, any>
-type Item = { id: string; supjav?: { thumb?: string } | null; title?: string; titleFrom?: string; urlTitles?: Record<string, string>; url?: string; status?: string; note?: string; tags?: string[]; tagFrom?: Record<string, string[]>; tagsLocked?: boolean; titleLocked?: boolean; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
+type Item = { id: string; updatedAt?: number; supjav?: { thumb?: string } | null; title?: string; titleFrom?: string; urlTitles?: Record<string, string>; url?: string; status?: string; note?: string; tags?: string[]; tagFrom?: Record<string, string[]>; tagsLocked?: boolean; titleLocked?: boolean; code?: string | null; codeManual?: string | null; codeKey?: string | null; fc2?: Fc2 | null; meta?: Fc2 | null }
 const props = defineProps<{ item: Item | null; busy?: boolean; suggest?: SuggestLists | null; imgSrc?: (u: string) => string; frameBase?: string; uploadUrl?: string; fetchUrl?: (url: string) => Promise<void> }>()
 const sg = computed(() => props.suggest || null)
 const open = defineModel<boolean>('open', { required: true })
@@ -82,8 +82,10 @@ const isFc2 = computed(() => /^\d{6,10}$/.test(props.item?.codeKey || '') || !!p
 const field = computed(() => isFc2.value ? 'fc2' : 'meta')
 const infoOf = (i: Item) => (isFc2.value ? i.fc2 : i.meta) || null
 const usable = (c: Fc2 | null) => c && !c.hold && !c.missing && !c.error ? c : null
-watch(() => [open.value, props.item] as const, ([o, i]) => {
-  if (!o || !i) return
+// 칸 채우기: 창을 열 때·다른 작품으로 바뀔 때만. 같은 작품 정보가 새로 와도(목록 자동 갱신) 고치던 값은 그대로, 안 고쳤으면 새 값으로
+watch(() => [open.value, props.item?.id] as const, ([o]) => { if (o && props.item) fill(props.item) }, { immediate: true })
+watch(() => props.item?.updatedAt, () => { if (open.value && props.item && JSON.stringify(f) === base) fill(props.item) })
+function fill(i: Item) {
   const raw = infoOf(i), c = usable(raw) || {}
   const fc2 = isFc2.value
   Object.assign(f, { title: i.title || '', status: i.status || 'unread', note: i.note || '', tags: (i.tags || []).join(', '), code: i.codeManual || '',
@@ -96,7 +98,7 @@ watch(() => [open.value, props.item] as const, ([o, i]) => {
   locks.clear(); for (const k of (raw?.edited || [])) locks.add(k); baseLocks = [...locks].sort().join()
   ilocks.clear(); if (i.titleLocked) ilocks.add('title'); if (i.tagsLocked) ilocks.add('tags')
   pickOpen.v = false
-}, { immediate: true })
+}
 const pageTitle = computed(() => { const u = props.item?.urlTitles; return u ? (u[props.item?.url || ''] || Object.values(u)[0] || '') : '' })
 const titleSrc = computed(() => { const s = props.item?.titleFrom; return !s ? '' : s === 'manual' ? '직접 넣음' : (SRC[s] || s.replace(/^metatube:/, 'MetaTube '))})
 const hasInfo = computed(() => isFc2.value || !!props.item?.codeKey)
