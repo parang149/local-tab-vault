@@ -160,7 +160,16 @@ async function onCommand(cmd) {
     }
     const post = pickFc2Post(parseList(new DOMParser().parseFromString(page.html, 'text/html')), cmd.code);
     if (!post) { void report({ status: 'missing', message: '검색 결과에 FC2 글이 없습니다.' }); return; }
-    const r = await service.ready.then(() => service.run(() => service.fillSupjavCode({ code: cmd.code, post })));
+    // 그 글에 들어가 큰 썸네일(대표 그림)을 받음. 못 읽으면 목록 썸네일 그대로
+    try {
+      const opened = new Promise(res => { const up = (id, ch, t) => { if (id === tab.id && ch.status === 'complete' && t?.url && t.url !== url) { browser.tabs.onUpdated.removeListener(up); res(); } }; browser.tabs.onUpdated.addListener(up); setTimeout(() => { browser.tabs.onUpdated.removeListener(up); res(); }, 30000); });
+      await browser.tabs.update(tab.id, { url: post.url }); await opened; await new Promise(r => setTimeout(r, 500));
+      const [raw] = await browser.tabs.executeScript(tab.id, { code: POST_META_SCRIPT });
+      const meta = parsePostMeta(raw);
+      if (meta.thumb) post.thumb = meta.thumb;
+      if (meta.date && !post.date) post.date = meta.date;
+    } catch { /* 목록 값 그대로 */ }
+    const r = await service.ready.then(() => service.run(() => service.fillSupjavCode({ code: cmd.code, post, manual: true })));
     sync.flush(); refreshViews();
     void report({ status: 'done', title: post.title, url: post.url, message: r.added ? '새 항목' : r.filled ? '빈 칸 채움' : '바뀐 칸 없음' });
   } catch (e) { void report({ status: 'error', message: e instanceof Error ? e.message : String(e) }); }

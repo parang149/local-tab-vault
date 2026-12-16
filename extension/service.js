@@ -355,7 +355,7 @@ export class VaultService {
   // supjav 수집 글을 보관함 항목으로 넣는다. 같은 URL이 이미 있으면(완료·휴지통 포함) 건너뛴다.
   // 게시 날짜가 오래된 글부터 저장해 저장 순서가 시간순을 유지하게 한다.
   // WEBUI 명령 supjav 수집: 그 품번 항목에 supjav 글을 빈 칸만 채워 붙임(없으면 새 항목)
-  async fillSupjavCode({ code, post }) {
+  async fillSupjavCode({ code, post, manual = false }) {
     check(post && /^https:\/\/supjav\.com\//.test(post.url || '') && typeof post.title === 'string', '수집 결과가 올바르지 않습니다.');
     const { items } = await this.db.snapshot();
     const it = items.find(i => i.deletedAt === null && i.codeKey === code);
@@ -365,6 +365,8 @@ export class VaultService {
     if (it.url !== post.url) it.urls = [...new Set([...(it.urls || []), post.url])];
     if (!it.urlTitles?.[post.url]) it.urlTitles = { ...(it.urlTitles || {}), [post.url]: post.title.slice(0, 1000) };
     fillSupjav(it, post);
+    // 직접 받은 것: 그 큰 썸네일로 바꾸고 서버 대표 썸네일도 그것으로(thumbPrefer)
+    if (manual && post.thumb) { it.supjav = { ...(it.supjav || {}), thumb: post.thumb }; it.thumbPrefer = post.thumb; }
     const changed = JSON.stringify(it) !== before;
     if (changed) await this.db.commit({ items: [it] });
     return { added: 0, filled: changed ? 1 : 0 };
@@ -472,7 +474,10 @@ export class VaultService {
     const tb = JSON.stringify([item.title, item.tags]); intoItem(item, [[source, data]], { fill: true }); const tc = JSON.stringify([item.title, item.tags]) !== tb; if (tc) filled++;
     const changed = tc || JSON.stringify(merged) !== JSON.stringify(base);
     const urlNew = !!url && merged.javtenUrl !== url; if (url) merged.javtenUrl = url;
-    if (!changed && !urlNew) return { found: true, filled: 0 };
+    // 직접 받은 FC2HUB 썸네일로 서버 대표 썸네일을 바꿈
+    const pref = typeof data.thumb === 'string' && /^https?:\/\//.test(data.thumb) && item.thumbPrefer !== data.thumb;
+    if (pref) item.thumbPrefer = data.thumb;
+    if (!changed && !urlNew && !pref) return { found: true, filled: 0 };
     merged.checkedAt = Date.now(); item.fc2 = merged; item.updatedAt = Date.now();
     await this.db.commit({ items: [item] });
     return { found: true, filled };
