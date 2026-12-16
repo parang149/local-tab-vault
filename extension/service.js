@@ -368,7 +368,7 @@ export class VaultService {
     // 직접 받은 것: 그 큰 썸네일로 바꾸고 서버 대표 썸네일도 그것으로(thumbPrefer)
     if (manual && post.thumb) { it.supjav = { ...(it.supjav || {}), thumb: post.thumb }; it.thumbPrefer = post.thumb; }
     const changed = JSON.stringify(it) !== before;
-    if (changed) await this.db.commit({ items: [it] });
+    if (changed) { it.updatedAt = Date.now(); await this.db.commit({ items: [it] }); }
     return { added: 0, filled: changed ? 1 : 0 };
   }
   async addCollected({ posts, onlyRecords = false }) {
