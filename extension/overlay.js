@@ -26,8 +26,8 @@
     nav:not(:empty),aside:not(:empty){margin-top:.5em}
     button{font:inherit;color:#fafafa;background:#35353a;border:0;border-radius:.5em;padding:.4em .75em;cursor:pointer;overflow-wrap:anywhere}
     button:hover,button:focus-visible{background:#46464e}nav button{background:#064e40;color:#69fbd1}button:disabled{opacity:.55;cursor:default}
-    main button{display:block;text-align:left;width:100%;margin-top:.4em}
-    small{display:block;font-size:max(12px,.85em);color:#cad2e1}.trusted{color:#63e6ae}.remake,.error{color:#ff9292}
+    main button{display:block;text-align:left;width:100%;margin-top:.4em;font-size:clamp(12px,.85em,15px)}
+    small{display:block;font-size:clamp(11px,.9em,13px);color:#cad2e1}.trusted{color:#63e6ae}.remake,.error{color:#ff9292}
     [hidden]{display:none!important}`);
   const panel=el(root,'section'), header=el(panel,'header'), title=el(header,'strong');
   const button=(parent,label,handler,cls)=>{
