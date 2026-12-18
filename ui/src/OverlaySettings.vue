@@ -1,0 +1,62 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { rpc } from './rpc'
+
+type Slot = { id: string; name: string }
+const enabled = ref(false), keys = ref<Record<string,string>>({}), slots = ref<Slot[]>([])
+const error = ref(''), ready = ref(false)
+async function load() {
+  ready.value = false
+  error.value = ''
+  try {
+    const prefs = await rpc<{ enabled:boolean; keys:Record<string,string>; slots:Slot[] }>('overlaySettings')
+    enabled.value = prefs.enabled
+    keys.value = prefs.keys
+    slots.value = prefs.slots
+    ready.value = true
+  } catch(e) { error.value = String(e) }
+}
+async function save(on:boolean, next=keys.value) {
+  error.value = ''
+  try {
+    await rpc('overlaySettings',{ prefs:{ enabled:on, keys:{...next} } })
+    enabled.value = on
+    keys.value = next
+  } catch(e) { error.value = String(e) }
+}
+function capture(e:KeyboardEvent, id:string) {
+  if (e.key === 'Tab') return
+  e.preventDefault()
+  if (e.repeat) return
+  const key = ['Backspace','Delete'].includes(e.key) ? '' : e.key
+  if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || (key && !/^(F([1-9]|1\d|2[0-4])|[a-z0-9])$/.test(key))) {
+    error.value = 'F1~F24, 영문 또는 숫자 한 키를 누르세요.'
+    return
+  }
+  const next = {...keys.value}
+  for (const slot in next) if (next[slot] === key) delete next[slot]
+  next[id] = key
+  void save(enabled.value,next)
+}
+onMounted(load)
+</script>
+
+<template>
+  <section class="flex flex-col gap-3 rounded-lg border border-default p-4">
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="font-semibold">supjav 다운로드 오버레이</h2>
+      <UButton size="xs" variant="soft" @click="load">경로 새로고침</UButton>
+    </div>
+    <USwitch label="단축키 사용" :disabled="!ready" :model-value="enabled" @update:model-value="save($event)"
+      description="supjav 게시물에서 지정한 저장 경로로 검색합니다. 다운로드는 결과를 클릭해야 시작합니다." />
+    <template v-if="ready && enabled">
+      <p class="text-sm text-muted">입력칸에서 F1~F24, 영문 또는 숫자를 누르세요. Delete로 해제합니다. 중복 키는 새 경로로 이동합니다.</p>
+      <label v-for="slot in slots" :key="slot.id" class="flex items-center justify-between gap-3">
+        {{ slot.name }}
+        <UInput readonly :model-value="keys[slot.id] || ''" placeholder="키 누르기" @keydown.stop="capture($event,slot.id)" />
+      </label>
+      <p v-if="!slots.length">서버 설정 › Nyaa에서 경로를 추가하세요.</p>
+    </template>
+    <p v-if="error" class="text-error">{{ error }}</p>
+  </section>
+</template>

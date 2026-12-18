@@ -3,6 +3,7 @@ import { VaultService } from './service.js';
 import { Collector, CollectorDB, currentTabLoader, listPage, postId, POST_META_SCRIPT, parsePostMeta, parseList, pickFc2Post, CHALLENGE_TITLE } from './collector.js';
 import { ServerSync } from './sync.js';
 import { FcNyaa } from './fcnyaa.js';
+import { overlayApi } from './overlay-api.js';
 import { Fc2Runner, FC2_KEY, javtenSearchUrl, parseJavten } from './fc2db.js';
 const collector = new Collector(new CollectorDB());
 const fc2 = new Fc2Runner(browser);
@@ -206,6 +207,7 @@ browser.runtime.onMessage.addListener((message,sender) => {
     finally { unlock('capture'); }
   })());
   if (message?.action === 'captureCancel') { unlock('capture'); return reply(Promise.resolve({ busy })); }
+  if (message?.action === 'overlaySettings') return reply(configureOverlay(message.args?.prefs));
   if (message?.action === 'fcInfo') return reply(Promise.resolve(fc.info()));
   if (message?.action === 'fcConfigure') return reply(Promise.resolve().then(() => fc.configure(message.args || {})));
   if (message?.action === 'syncInfo') return reply(sync.info());
@@ -217,6 +219,7 @@ browser.runtime.onMessage.addListener((message,sender) => {
 const service = new VaultService(new VaultDB(), browser);
 const sync = new ServerSync(service.db, { exclusive: fn => service.run(fn), onChange: () => refreshViews(), onCommand: c => void onCommand(c), onStatus: info => void Promise.resolve(info).then(i => notify({ type: 'vault-sync-status', ...i })), log: syncLog });
 // 연동 준비(sync.start가 db.sync를 켬) 뒤에 품번을 채워야 바뀐 내용이 서버 대기열에 들어간다
+const configureOverlay = overlayApi(sync, service, browser);
 void service.ready.then(() => sync.start()).then(() => service.run(() => service.backfillCodes())).catch(() => {});
 // FC@nyaa: 같은 PC의 nyaa.exe와 연동 (예전 유저스크립트·AHK의 브라우저 쪽 일)
 const fc = new FcNyaa({ browser, onStatus: info => notify({ type: 'fc-status', ...info }),

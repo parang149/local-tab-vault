@@ -4,6 +4,7 @@
 // 보관·닫기 안전 규칙은 백그라운드(service.js)에 있고, 화면은 같은 메시지만 보낸다.
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ItemEditor from './ItemEditor.vue'
+import OverlaySettings from './OverlaySettings.vue'
 import StarRating from './StarRating.vue'
 import { MIN_RATINGS, loadMin } from './rating-filter'
 import { changes, ext, rpc, type SyncInfo, type VaultItem } from './rpc'
@@ -636,6 +637,7 @@ ${item.url}`"
         <p class="text-sm text-muted">LibreWolf는 내부망 http 주소도 https로 바꿔 연결이 실패합니다. about:config에서 dom.security.https_only_mode.upgrade_local을 false로 바꾸세요.</p>
       </section>
 
+      <OverlaySettings v-if="wide && section === 'sync'" />
       <section v-if="wide && section === 'sync'" class="flex flex-col gap-3 rounded-lg border border-default p-4" aria-label="FC@nyaa 연동">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="font-semibold">FC@nyaa (nyaa.exe) 연동</h2>
