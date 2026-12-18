@@ -2,6 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { overlayApi } from '../extension/overlay-api.js';
 
+test('overlay layout and visibility survive independent shortcut edits and reset', async t=>{
+  const old=globalThis.localStorage;
+  const data=new Map();
+  globalThis.localStorage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+  t.after(()=>{if(old) globalThis.localStorage=old; else delete globalThis.localStorage});
+  const open=()=>overlayApi({}, {}, {runtime:{onMessage:{addListener(){}}},tabs:{query:async()=>[]}});
+  const save=open(), layout={x:.25,y:.5,w:360,h:220,locked:true};
+  await save({layout});
+  await save({visible:false,enabled:true,keys:{cc:'F13'}});
+  const prefs=await open()();
+  assert.deepEqual(prefs.layout,layout);
+  assert.equal(prefs.visible,false);
+  await save({layout:null});
+  assert.deepEqual(await open()(),{...prefs,layout:null});
+});
+
 test('supjav overlay only closes the original working tab after registration', async()=>{
   const tab={id:7,title:'FC2-PPV-1234567',url:'https://supjav.com/ja/123.html'};
   const sender={id:'ext',url:tab.url,tab,frameId:0};

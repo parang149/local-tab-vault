@@ -11,20 +11,22 @@ export function overlayApi(sync, service, api) {
   }
   async function configure(opts) {
     if (opts) {
-      localStorage.setItem(pref, JSON.stringify(opts));
+      localStorage.setItem(pref, JSON.stringify({...settings(), ...opts}));
       for (const tab of await api.tabs.query({url:'https://supjav.com/*'}))
         void api.tabs.sendMessage(tab.id, {overlayPrefs:opts}).catch(()=>{});
       return;
     }
-    return { ...settings(), slots:await request('slots') };
+    return { ...settings(), slots:await request('slots').catch(()=>[]) };
   }
   async function run(msg, {tab, url}) {
+    if (msg.op === 'prefs') return settings();
+    if (msg.op === 'layout') return configure({layout:msg.layout});
     const code = extractCode(tab.title, {general:true});
     if (msg.op === 'init') {
       if (!sync.state?.enabled) return null;
       if (!code) throw new Error('제목에서 품번을 찾지 못했습니다.');
-      const [prefs, status] = await Promise.all([configure(), request('status',{code})]);
-      return {code, ...prefs, status};
+      const [slots, status] = await Promise.all([request('slots'), request('status',{code})]);
+      return {code, slots, status};
     }
     if (!code || msg.code !== code) throw new Error('게시물이 변경되었습니다. 새로고침하세요.');
     if (msg.op === 'status' || msg.op === 'search') return request(msg.op,{code});

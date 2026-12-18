@@ -4,22 +4,25 @@ import { rpc } from './rpc'
 
 type Slot = { id: string; name: string }
 const enabled = ref(false), keys = ref<Record<string,string>>({}), slots = ref<Slot[]>([])
+const visible = ref(true)
 const error = ref(''), ready = ref(false)
 async function load() {
   ready.value = false
   error.value = ''
   try {
-    const prefs = await rpc<{ enabled:boolean; keys:Record<string,string>; slots:Slot[] }>('overlaySettings')
+    const prefs = await rpc<{ visible?:boolean; enabled:boolean; keys:Record<string,string>; slots:Slot[] }>('overlaySettings')
+    visible.value = prefs.visible !== false
     enabled.value = prefs.enabled
     keys.value = prefs.keys
     slots.value = prefs.slots
     ready.value = true
   } catch(e) { error.value = String(e) }
 }
-async function save(on:boolean, next=keys.value) {
+async function save(on:boolean, next=keys.value, show=visible.value, reset=false) {
   error.value = ''
   try {
-    await rpc('overlaySettings',{ prefs:{ enabled:on, keys:{...next} } })
+    await rpc('overlaySettings',{ prefs:{ visible:show, enabled:on, keys:{...next}, ...(reset ? {layout:null} : {}) } })
+    visible.value = show
     enabled.value = on
     keys.value = next
   } catch(e) { error.value = String(e) }
@@ -46,6 +49,12 @@ onMounted(load)
     <div class="flex items-center justify-between gap-2">
       <h2 class="font-semibold">supjav 다운로드 오버레이</h2>
       <UButton size="xs" variant="soft" @click="load">경로 새로고침</UButton>
+    </div>
+    <USwitch label="오버레이 표시" :disabled="!ready" :model-value="visible" @update:model-value="save(enabled,keys,$event)"
+      description="꺼도 단축키로 검색 결과를 열 수 있습니다." />
+    <div class="flex items-center justify-between gap-2">
+      <span class="text-sm text-muted">상단을 끌어 이동하고 오른쪽 아래에서 크기를 조절한 뒤 잠글 수 있습니다.</span>
+      <UButton size="xs" variant="soft" :disabled="!ready" @click="save(enabled,keys,visible,true)">위치·크기 초기화</UButton>
     </div>
     <USwitch label="단축키 사용" :disabled="!ready" :model-value="enabled" @update:model-value="save($event)"
       description="supjav 게시물에서 지정한 저장 경로로 검색합니다. 다운로드는 결과를 클릭해야 시작합니다." />
