@@ -15,17 +15,19 @@
     return node;
   }
   el(root,'style',`
-    section{color:#eee;background:#18181bf7;border:1px solid #45454d;border-radius:14px;padding:10px;box-shadow:0 5px 25px #0007;font:14px/1.5 system-ui,sans-serif;max-width:min(620px,88vw);max-height:40vh;overflow:auto;color-scheme:dark}
-    header,nav{display:flex;align-items:center;gap:7px;flex-wrap:wrap}header{justify-content:space-between}
+    section{color:#eee;background:#18181bf7;border:1px solid #45454d;border-radius:1em;padding:.65em;box-shadow:0 5px 25px #0007;font:var(--size,14px)/1.45 system-ui,sans-serif;max-height:40vh;color-scheme:dark}
+    header,nav{display:flex;align-items:center;gap:.45em;flex-wrap:wrap}header{justify-content:space-between}
+    section.sized nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8em),1fr));align-items:stretch}
+    section.sized nav button{padding-block:.55em}
     section{box-sizing:border-box;display:flex;flex-direction:column;max-width:min(640px,96vw);overflow:hidden}
     section>div{overflow:auto}header{flex-wrap:nowrap;touch-action:none;user-select:none}
     strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .grip{position:absolute;bottom:0;right:0;width:18px;height:18px;cursor:nwse-resize;touch-action:none;background:linear-gradient(135deg,transparent 45%,#bbb 46% 52%,transparent 53% 64%,#bbb 65% 71%,transparent 72%)}
-    nav:not(:empty),aside:not(:empty){margin-top:8px}
-    button{font:inherit;color:#fafafa;background:#35353a;border:0;border-radius:7px;padding:6px 11px;cursor:pointer}
+    nav:not(:empty),aside:not(:empty){margin-top:.5em}
+    button{font:inherit;color:#fafafa;background:#35353a;border:0;border-radius:.5em;padding:.4em .75em;cursor:pointer;overflow-wrap:anywhere}
     button:hover,button:focus-visible{background:#46464e}nav button{background:#064e40;color:#69fbd1}button:disabled{opacity:.55;cursor:default}
-    main button{display:block;text-align:left;width:100%;overflow-wrap:anywhere;margin-top:6px}
-    small{display:block;color:#cad2e1}.trusted{color:#63e6ae}.remake,.error{color:#ff9292}
+    main button{display:block;text-align:left;width:100%;margin-top:.4em}
+    small{display:block;font-size:max(12px,.85em);color:#cad2e1}.trusted{color:#63e6ae}.remake,.error{color:#ff9292}
     [hidden]{display:none!important}`);
   const panel=el(root,'section'), header=el(panel,'header'), title=el(header,'strong');
   const button=(parent,label,handler,cls)=>{
@@ -58,7 +60,16 @@
     host.style.setProperty('left',Math.max(0,Math.min(left,innerWidth-panel.offsetWidth))+'px','important');
     host.style.setProperty('top',Math.max(0,Math.min(top,innerHeight-panel.offsetHeight))+'px','important');
   }
+  function scale() {
+    const {w,h}=prefs.layout || {};
+    const sized=!!(w && h && !folded);
+    panel.classList.toggle('sized',sized);
+    const height=Math.min(h || innerHeight,innerHeight);
+    const size=sized ? Math.max(12,Math.min(22,height/7,8+Math.min(w,innerWidth)/90+height/75)) : 14;
+    panel.style.setProperty('--size',size+'px');
+  }
   function layout() {
+    scale();
     const {w,h,locked}=prefs.layout || {};
     if(prefs.visible===false && temporary) nav.hidden=true;
     else nav.hidden=blocked;
@@ -101,7 +112,7 @@
   }
   header.onpointerdown=grip.onpointerdown=drag;
   new ResizeObserver(position).observe(panel);
-  window.addEventListener('resize',position);
+  window.addEventListener('resize',()=>{scale(); position()});
   document.addEventListener('fullscreenchange',visibility);
   document.addEventListener('webkitfullscreenchange',visibility);
   visibility();
@@ -187,6 +198,7 @@
       button(nav,'다시 시도',init);
     } finally { loading=false }
     document.documentElement.append(host);
+    position();
   }
   browser.runtime.onMessage.addListener(m=>{if(m.overlayPrefs) { configure(m.overlayPrefs); void init() }});
   window.addEventListener('keydown',keydown,true);
