@@ -5,12 +5,23 @@ import { rpc } from './rpc'
 type Slot = { id: string; name: string }
 const enabled = ref(false), keys = ref<Record<string,string>>({}), slots = ref<Slot[]>([])
 const visible = ref(true)
+const transparency = ref(0)
+let pending: ReturnType<typeof setTimeout>
+function adjust(value:number | number[] | undefined) {
+  if (typeof value !== 'number') return
+  transparency.value = value
+  clearTimeout(pending)
+  pending = setTimeout(() => {
+    void rpc('overlaySettings',{ prefs:{ transparency:value } }).catch(e=>{ error.value=String(e) })
+  }, 80)
+}
 const error = ref(''), ready = ref(false)
 async function load() {
   ready.value = false
   error.value = ''
   try {
-    const prefs = await rpc<{ visible?:boolean; enabled:boolean; keys:Record<string,string>; slots:Slot[] }>('overlaySettings')
+    const prefs = await rpc<{ transparency?:number; visible?:boolean; enabled:boolean; keys:Record<string,string>; slots:Slot[] }>('overlaySettings')
+    transparency.value = prefs.transparency ?? 0
     visible.value = prefs.visible !== false
     enabled.value = prefs.enabled
     keys.value = prefs.keys
@@ -52,6 +63,12 @@ onMounted(load)
     </div>
     <USwitch label="오버레이 표시" :disabled="!ready" :model-value="visible" @update:model-value="save(enabled,keys,$event)"
       description="꺼도 단축키로 검색 결과를 열 수 있습니다." />
+    <div class="flex items-center gap-3">
+      <span class="shrink-0 text-sm">투명도</span>
+      <USlider class="flex-1" aria-label="오버레이 투명도" :disabled="!ready" :model-value="transparency"
+        :min="0" :max="90" :step="5" @update:model-value="adjust" />
+      <span class="w-10 text-right text-sm tabular-nums">{{ transparency }}%</span>
+    </div>
     <div class="flex items-center justify-between gap-2">
       <span class="text-sm text-muted">상단을 끌어 이동하고 오른쪽 아래에서 크기를 조절한 뒤 잠글 수 있습니다.</span>
       <UButton size="xs" variant="soft" :disabled="!ready" @click="save(enabled,keys,visible,true)">위치·크기 초기화</UButton>

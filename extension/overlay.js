@@ -70,6 +70,7 @@
   }
   function layout() {
     scale();
+    panel.style.opacity=String(1-(prefs.transparency ?? 0)/100);
     const {w,h,locked}=prefs.layout || {};
     if(prefs.visible===false && temporary) nav.hidden=true;
     else nav.hidden=blocked;
