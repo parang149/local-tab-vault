@@ -5,6 +5,7 @@ import { ServerSync } from './sync.js';
 import { FcNyaa } from './fcnyaa.js';
 import { overlayApi } from './overlay-api.js';
 import { Fc2Runner, FC2_KEY, javtenSearchUrl, parseJavten } from './fc2db.js';
+import { runPreview } from './preview.js';
 const collector = new Collector(new CollectorDB());
 const fc2 = new Fc2Runner(browser);
 const pages = ['ui/sidebar.html', 'ui/manager.html'].map(p => browser.runtime.getURL(p));
@@ -110,6 +111,7 @@ async function fc2One({ id }) {
 }
 // WEBUI 명령(서버 SSE): supjav에서 FC2 품번 검색 → 맞는 최신 글을 그 항목에 빈 칸만 채움. 여러 PC 중 먼저 맡은 하나만.
 async function onCommand(cmd) {
+  if (cmd?.kind === 'njav') { if (/^[0-9a-f]{16}$/.test(cmd.id || '') && cmd.code && cmd.key && !(cmd.target && cmd.target !== sync.state?.clientId)) void runPreview(cmd, sync); return; }
   const javten = cmd?.kind === 'javten';
   if (!['supjav', 'javten'].includes(cmd?.kind) ||!/^[0-9a-f]{16}$/.test(cmd.id || '') || !FC2_KEY.test(cmd.code || '')) return;
   if (cmd.target && cmd.target !== sync.state?.clientId) return; // 다른 PC로 보낸 명령

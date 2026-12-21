@@ -1,0 +1,117 @@
+// 프리뷰 받기 명령(njav): nJAV 노모판 → 일반판 → 검색 → supjav(서버 차례로) (docs/preview-plan.md)
+const SITES = [[/caribbeancompr|caribpr/, 'caribbeancompr', '_', 3], [/10mu(sume)?/, 'musume', '_', 2],
+  [/1pon(do)?/, 'pondo', '_', 3], [/paco(pacomama)?/, 'pacopacomama', '_', 3], [/carib(bean(com)?)?/, 'caribbeancom', '-', 3]];
+/** 품번 → nJAV 주소 모양 */
+export function njavSlug(s) {
+  s = String(s || '').trim().toLowerCase().replace(/\s+/g, '-');
+  let m;
+  if (/^\d{6,10}$/.test(s)) return 'fc2-ppv-' + s;
+  if ((m = s.match(/^fc2[-_ ]?(ppv)?[-_ ]?(\d+)$/))) return 'fc2-ppv-' + m[2];
+  if ((m = s.match(/heyzo[-_ ]*(\d{3,4})/))) return 'heyzo-' + m[1].padStart(4, '0');
+  for (const [re, name, sep, w] of SITES) if (re.test(s) && (m = s.match(/(\d{6})[-_]?(\d{2,3})(?!\d)/))) return `${name}-${m[1]}${sep}${m[2].padStart(w, '0')}`;
+  return s;
+}
+const flat = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// 탭별로 재생기가 받는 영상 주소
+const seen = new Map();
+browser.webRequest.onBeforeRequest.addListener(d => {
+  const l = seen.get(d.tabId); if (!l || !/\.m3u8/i.test(d.url) || l.some(x => x.url === d.url)) return;
+  l.push({ url: d.url, frameId: d.frameId });
+}, { urls: ['<all_urls>'] });
+
+export async function runPreview(cmd, sync) {
+  const report = body => sync.request('POST', `/command/${cmd.id}`, body).catch(() => {});
+  try { await sync.request('POST', `/command/${cmd.id}`, { status: 'running' }); } catch { return; } // 다른 확장이 맡음
+  const up = `${sync.state.url}/preview/${encodeURIComponent(cmd.key)}`;
+  let tab = null, keep = false;
+  const go = async url => {
+    const loaded = new Promise((resolve, reject) => {
+      const done = (fn, v) => { clearTimeout(timer); browser.tabs.onUpdated.removeListener(u); browser.tabs.onRemoved.removeListener(r); fn(v); };
+      const u = (id, ch) => { if (id === tab.id && ch.status === 'complete') done(resolve); };
+      const r = id => { if (id === tab.id) done(reject, new Error('받던 탭이 닫혔습니다.')); };
+      const timer = setTimeout(() => done(resolve), 45000);
+      browser.tabs.onUpdated.addListener(u); browser.tabs.onRemoved.addListener(r);
+    });
+    await browser.tabs.update(tab.id, { url }); await loaded; await sleep(1500);
+    return (await browser.tabs.executeScript(tab.id, { code: '({ url: location.href, title: document.title, links: [...document.links].map(a => [a.href, a.textContent.trim().slice(0, 200)]) })' }))[0];
+  };
+  const inject = frameId => browser.tabs.executeScript(tab.id, { file: '/preview-frame.js', frameId });
+  const send = (m, frameId) => browser.tabs.sendMessage(tab.id, m, { frameId });
+  const download = async (url, frameId, source, pageUrl) => {
+    // 재생기 칸이 그새 바뀌어 없어졌으면(Invalid frame IDs) 페이지 맨 위에서 받음
+    try { await inject(frameId); } catch { frameId = 0; await inject(0); }
+    const r = await send({ t: 'preview-run', url, quality: cmd.quality || '720', up, total: { source, url: pageUrl } }, frameId);
+    if (!r?.ok) throw new Error(r?.message || '받기 실패');
+  };
+  try {
+    tab = await browser.tabs.create({ url: 'about:blank', active: false });
+    seen.set(tab.id, []);
+    // 1) nJAV
+    const slug = njavSlug(cmd.code);
+    const tries = [cmd.njavUrl, `https://njavtv.com/ko/${slug}-uncensored-leak`, `https://njavtv.com/ko/${slug}`].filter(Boolean);
+    let nj = null;
+    // 페이지가 안 열리면(오류 화면은 확장이 못 읽음) 다음 주소로, 끝까지 없으면 supjav로
+    for (const u of tries) {
+      try {
+        const p = await go(u); await inject(0);
+        const s = await send({ t: 'preview-source' }, 0);
+        if (s?.source) { nj = { src: s.source, url: p.url, label: /uncensored-leak/.test(p.url) ? 'njav 노모' : 'njav' }; break; }
+      } catch (e) { if (e.message === '받던 탭이 닫혔습니다.') throw e; }
+    }
+    if (!nj) try {
+      const p = await go(`https://njavtv.com/ko/search/${slug}`);
+      const hit = p.links.map(l => l[0].split('#')[0]).filter(h => /njavtv\.com\/(dm\d+\/)?ko\//.test(h) && h.split('/').pop().startsWith(slug))
+        .sort((a, b) => /uncensored-leak/.test(b) - /uncensored-leak/.test(a))[0];
+      if (hit) { const q = await go(hit); await inject(0); const s = await send({ t: 'preview-source' }, 0); if (s?.source) nj = { src: s.source, url: q.url, label: 'njav' }; }
+    } catch (e) { if (e.message === '받던 탭이 닫혔습니다.') throw e; }
+    if (nj) { await download(nj.src, 0, nj.label, nj.url); void report({ status: 'done' }); return; }
+    // 2) supjav: DB 주소 먼저, 없으면 검색 결과에서 같은 품번 글
+    let posts = (cmd.supjav || []).filter(u => /^https:\/\/supjav\.com\//.test(u));
+    if (!posts.length) {
+      const p = await go(`https://supjav.com/ja/?s=${encodeURIComponent(cmd.code)}`);
+      if (/just a moment|attention required/i.test(p.title)) { keep = true; void browser.tabs.update(tab.id, { active: true }); throw new Error('supjav Cloudflare 확인 화면: 브라우저에서 통과해 주세요.'); }
+      const k = flat(cmd.code);
+      posts = [...new Set(p.links.filter(([h, t]) => /supjav\.com\/(ja\/|ko\/|zh\/)?\d+\.html/.test(h) && flat(t).includes(k)).map(([h]) => h))].slice(0, 3);
+    }
+    if (!posts.length) { void report({ status: 'missing' }); return; }
+    const fails = [];
+    for (const post of posts) {
+      await go(post);
+      const names = (await browser.tabs.executeScript(tab.id, { code: '[...document.querySelectorAll(".btn-server")].map(b => b.textContent.trim())' }))[0] || [];
+      for (let i = 0; i < names.length; i++) {
+        const from = seen.get(tab.id).length;
+        await browser.tabs.executeScript(tab.id, { code: `document.querySelectorAll(".btn-server")[${i}].click()` });
+        // 재생기가 목록을 여러 개 쓰기도 함(EVS: 앞 목록이 가짜 그림 조각이면 다른 CDN 목록으로 바꿈) → 첫 목록이 잡힌 뒤 8초 더 모음
+        let first = -1;
+        for (let t = 0; t < 60; t++) {
+          await sleep(1000);
+          if (seen.get(tab.id).length > from && first < 0) first = t;
+          if (first >= 0 && t - first >= 8) break;
+        }
+        const fresh = seen.get(tab.id).slice(from);
+        if (!fresh.length) { fails.push(`${names[i]}: 영상 주소 없음`); continue; }
+        // 마지막에 쓴 목록부터, 첫 조각이 실제 영상인 것만 받음
+        // 화질 묶음 목록(master)을 먼저(설정 화질을 고름), 그 안에서는 나중에 잡힌 것부터
+        const isMaster = v => /master|playlist/i.test(v.url);
+        const list = [...fresh.filter(isMaster).reverse(), ...fresh.filter(v => !isMaster(v)).reverse()];
+        let x = null, why = '';
+        for (const v of list) {
+          try { await inject(v.frameId); } catch { v.frameId = 0; await inject(0).catch(() => {}); }
+          const r = await send({ t: 'preview-probe', url: v.url, quality: cmd.quality || '720' }, v.frameId).catch(e => ({ ok: false, message: e.message }));
+          if (r?.ok) { x = v; break; }
+          why = r?.message || why;
+        }
+        if (!x) { fails.push(`${names[i]}: ${why || '영상 아님'}`); continue; }
+        try { await download(x.url, x.frameId, `supjav ${names[i]}`, post); void report({ status: 'done' }); return; }
+        catch (e) { fails.push(`${names[i]}: ${e.message}`); if (e.message === '취소됨') throw e; }
+      }
+    }
+    void report({ status: 'error', message: fails.length ? fails.join(' / ').slice(0, 500) : 'supjav 재생 서버에서 받지 못했습니다.' });
+  } catch (e) {
+    void report({ status: 'error', message: e.message });
+  } finally {
+    if (tab) { seen.delete(tab.id); if (!keep) void browser.tabs.remove(tab.id).catch(() => {}); }
+  }
+}
