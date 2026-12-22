@@ -41,6 +41,24 @@ if (!window.__ltvPreview) {
   // 이 목록의 첫 조각이 실제 영상인지
   // 재생기를 멈춤: 재생기도 가짜 조각을 받다 오류 → supjav가 다음 서버로 바꿔 이 프레임(받던 작업)이 사라짐
   const stopPlayer = () => { try { const w = window.wrappedJSObject; if (w.jwplayer) w.jwplayer().stop() } catch {} for (const v of document.querySelectorAll('video')) { try { v.pause(); v.removeAttribute('src'); v.load() } catch {} } };
+  // 소리 없이 잠깐 재생(VAS는 재생한 뒤 받으면 빨라짐). limit초 안에 시작이 안 되면 그만, 시작했으면 최대 45초. 실제로 재생된 초를 돌려줌
+  async function play({ need, limit }) {
+    const at = () => Math.max(0, ...[...document.querySelectorAll('video')].map(v => v.currentTime || 0));
+    const t0 = Date.now(); let got = 0, last = at();
+    const start = () => {
+      for (const v of document.querySelectorAll('video')) v.muted = true;
+      try { if (W.jwplayer) { const p = W.jwplayer(); p.setMute(true); p.play(true); } } catch { /* 다른 재생기 */ }
+      for (const v of document.querySelectorAll('video')) if (v.paused) v.play().catch(() => {});
+    };
+    for (let n = 0; got < need && Date.now() - t0 < (got > 0 ? 45 : limit) * 1000; n++) {
+      if (n % 4 === 0 && got <= 0) start();
+      await new Promise(r => setTimeout(r, 500));
+      // 가짜 조각을 건너뛰며 위치가 껑충 뛰는 것은 재생으로 안 셈
+      const now = at(), step = now - last; last = now;
+      if (step > 0 && step < 1.5) got += step;
+    }
+    return got;
+  }
   async function probe({ url, quality }) {
     stopPlayer();
     const { segs } = await playlist(url, quality);
@@ -68,13 +86,15 @@ if (!window.__ltvPreview) {
         while (k - next > 16) await new Promise(r => setTimeout(r, 200)); // 앞 조각이 늦으면 메모리에 너무 쌓지 않음
       }
     };
-    await Promise.all([work(), work()]);
+    // supjav 재생 서버(EVS)는 몰리면 가짜 조각을 줘서 2개씩, nJAV는 4개씩
+    await Promise.all(Array.from({ length: /^njav/.test(total?.source || '') ? 4 : 2 }, work));
     await flush();
     await post('/finish', {}, true);
     return label;
   }
   browser.runtime.onMessage.addListener(m => {
     if (m.t === 'preview-source') return Promise.resolve({ source: njavSource(), title: document.title });
+    if (m.t === 'preview-play') return play(m).then(played => ({ played }), () => ({ played: 0 }));
     if (m.t === 'preview-probe') return probe(m).catch(e => ({ ok: false, message: e.message }));
     if (m.t === 'preview-run') return run(m).then(label => ({ ok: true, label }), e => ({ ok: false, message: e.message }));
   });
