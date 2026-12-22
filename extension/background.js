@@ -142,6 +142,13 @@ async function fc2One({ id }) {
   }, error => notify({ type: 'fc2-one-done', code: item.codeKey, status: 'error', error: error instanceof Error ? error.message : String(error) }));
   return { started: true, code: item.codeKey };
 }
+// 그 탭의 요청만 VPN 프록시로 보냄(다른 탭은 그대로). 돌려주는 함수를 부르면 해제
+function tabProxy(tabId, p) {
+  if (!browser.proxy?.onRequest) throw new Error('확장에 프록시 권한이 없습니다. 확장을 다시 설치하고 권한을 허용해 주세요.');
+  const route = () => ({ type: p.type === 'https' ? 'https' : 'http', host: String(p.host), port: Number(p.port) });
+  browser.proxy.onRequest.addListener(route, { urls: ['<all_urls>'], tabId });
+  return () => browser.proxy.onRequest.removeListener(route);
+}
 // WEBUI 명령(서버 SSE): supjav에서 FC2 품번 검색 → 맞는 최신 글을 그 항목에 빈 칸만 채움. 여러 PC 중 먼저 맡은 하나만.
 async function onCommand(cmd) {
   if (cmd?.kind === 'njav') { if (/^[0-9a-f]{16}$/.test(cmd.id || '') && cmd.code && cmd.key && !(cmd.target && cmd.target !== sync.state?.clientId)) void runPreview(cmd, sync); return; }
@@ -152,9 +159,10 @@ async function onCommand(cmd) {
   const report = body => sync.request('POST', `/command/${cmd.id}`, body).catch(() => {});
   try { await sync.request('POST', `/command/${cmd.id}`, { status: 'running' }); } catch { return; } // 다른 확장이 맡음
   try { lock('collect'); } catch (e) { void report({ status: 'error', message: e.message }); return; }
-  let tab = null, keep = false;
+  let tab = null, keep = false, freeProxy = null;
   try {
     tab = await browser.tabs.create({ url: 'about:blank', active: false });
+    if (javten && cmd.proxy) freeProxy = tabProxy(tab.id, cmd.proxy);
     const url = javten ? javtenSearchUrl(cmd.code) : `https://supjav.com/ja/?s=${cmd.code}`;
     const loaded = new Promise((resolve, reject) => {
       const done = (fn, v) => { clearTimeout(timer); browser.tabs.onUpdated.removeListener(up); browser.tabs.onRemoved.removeListener(rm); fn(v); };
@@ -165,7 +173,8 @@ async function onCommand(cmd) {
     });
     await browser.tabs.update(tab.id, { url }); await loaded;
     const read = async () => (await browser.tabs.executeScript(tab.id, { code: '({ title: document.title, url: location.href, html: document.documentElement.outerHTML })' }))[0] || { title: '', url: '', html: '' };
-    let page = await read();
+    let page;
+    try { page = await read(); } catch (e) { throw freeProxy ? new Error(`VPN 프록시(${cmd.proxy.host}:${cmd.proxy.port})로 페이지를 열지 못했습니다.`) : e; }
     if (CHALLENGE_TITLE.test(page.title)) {
       void browser.tabs.update(tab.id, { active: true }).catch(() => {}); void browser.windows.update(tab.windowId, { focused: true }).catch(() => {});
       void report({ status: 'challenge', message: 'Cloudflare 확인 화면: 브라우저에서 통과해 주세요.' });
@@ -210,7 +219,13 @@ async function onCommand(cmd) {
     sync.flush(); refreshViews();
     void report({ status: 'done', title: post.title, url: post.url, message: r.added ? '새 항목' : r.filled ? '빈 칸 채움' : '바뀐 칸 없음' });
   } catch (e) { void report({ status: 'error', message: e instanceof Error ? e.message : String(e) }); }
-  finally { unlock('collect'); if (tab && !keep) void browser.tabs.remove(tab.id).catch(() => {}); }
+  finally {
+    unlock('collect');
+    if (tab && !keep) await browser.tabs.remove(tab.id).catch(() => {});
+    // 확인 화면 때문에 열어 둔 탭은 닫을 때까지 프록시 유지(풀면 다른 주소로 나감)
+    if (freeProxy && keep) { const gone = id => { if (id === tab.id) { browser.tabs.onRemoved.removeListener(gone); freeProxy(); } }; browser.tabs.onRemoved.addListener(gone); }
+    else freeProxy?.();
+  }
 }
 browser.runtime.onMessage.addListener((message,sender) => {
   if (sender.id !== browser.runtime.id || !pages.includes(sender.url)) return undefined;
