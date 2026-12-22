@@ -46,6 +46,13 @@ async function startHere({ windowId, mode, untilDate, maxPages }) {
     notify({ type: 'supjav-done', result }); notify({ type: 'local-tab-vault-live' });
     return { started: true, single: true, mode };
   }
+  const { finished } = await collectList({ windowId, startPage, mode, untilDate, maxPages });
+  void finished.catch(() => {}).finally(() => unlock('collect'));
+  return { started: true, startPage, mode };
+  } catch (error) { unlock('collect'); throw error; }
+}
+// 새 탭에서 목록 수집(잠금은 부른 쪽이). finished = 결과(result.vault·vaultError 포함), 실패면 reject
+async function collectList({ windowId, startPage = 1, mode, untilDate, maxPages, onProgress = () => {}, onChallenge = () => {} }) {
   const { items } = await service.db.snapshot();
   const known = new Set(items.flatMap(i => { const id = i.supjav?.id || postId(i.url); return id ? [String(id)] : []; }));
   const missing = new Set(items.filter(i => i.deletedAt === null && (!i.supjav?.thumb || !i.supjav?.date)).flatMap(i => { const id = i.supjav?.id || postId(i.url); return id ? [String(id)] : []; }));
@@ -55,8 +62,8 @@ async function startHere({ windowId, mode, untilDate, maxPages }) {
   // 목록 수집은 뒤에 새 탭(같은 창)을 열어 진행, 끝나거나 중지하면 닫음(Cloudflare 확인 시간 초과면 열어 둠). 지금 탭이 목록이면 그 쪽부터, 아니면 1쪽부터
   const work = await browser.tabs.create({ url: 'about:blank', active: false, ...(Number.isInteger(windowId) ? { windowId } : {}) });
   const closeWork = () => void browser.tabs.remove(work.id).catch(() => {});
-  const loader = currentTabLoader(browser, work.id, { onChallenge: () => { void browser.tabs.update(work.id, { active: true }).catch(() => {}); void browser.windows.update(work.windowId, { focused: true }).catch(() => {}); notify({ type: 'supjav-challenge' }); } });
-  collector.collect({ loader, startPage, mode, untilDate, maxPages, known, missing: mode === 'fill' ? missing : null, recordKeys: mode === 'nyaa' ? recordKeys : null, onProgress: p => notify({ type: 'supjav-progress', ...p }) })
+  const loader = currentTabLoader(browser, work.id, { onChallenge: () => { void browser.tabs.update(work.id, { active: true }).catch(() => {}); void browser.windows.update(work.windowId, { focused: true }).catch(() => {}); notify({ type: 'supjav-challenge' }); onChallenge(); } });
+  const finished = collector.collect({ loader, startPage, mode, untilDate, maxPages, known, missing: mode === 'fill' ? missing : null, recordKeys: mode === 'nyaa' ? recordKeys : null, onProgress: p => { notify({ type: 'supjav-progress', ...p }); onProgress(p); } })
     .then(async ({ posts, ...result }) => {
       try { result.vault = await service.ready.then(() => service.run(() => service.addCollected({ posts, onlyRecords: mode === 'nyaa' }))); }
       catch (error) { result.vaultError = error instanceof Error ? error.message : String(error); }
@@ -64,10 +71,36 @@ async function startHere({ windowId, mode, untilDate, maxPages }) {
       sync.flush();
       if (result.reason !== 'challenge') closeWork();
       notify({ type: 'supjav-done', result }); notify({ type: 'local-tab-vault-live' });
-    }, error => { closeWork(); notify({ type: 'supjav-done', error: error instanceof Error ? error.message : String(error) }); })
-    .finally(() => unlock('collect'));
-  return { started: true, startPage, mode };
-  } catch (error) { unlock('collect'); throw error; }
+      return result;
+    }, error => { closeWork(); notify({ type: 'supjav-done', error: error instanceof Error ? error.message : String(error) }); throw error; });
+  return { finished };
+}
+// 서버(WEBUI·자동 예약) 명령: 목록 수집. 3초마다 진행을 알리고, 그 응답의 stop을 보고 멈춤
+const OK_REASONS = ['caught-up', 'date-reached', 'limit', 'stopped', 'end', 'filled', 'records-done'];
+const REASON_TEXT = { challenge: 'Cloudflare 확인 화면을 3분 안에 통과하지 못했습니다.', 'tab-closed': '수집하던 탭이 닫혔습니다.', 'tab-moved': '수집하던 탭이 다른 페이지로 이동했습니다.', timeout: '페이지가 열리지 않습니다.', structure: '목록을 읽지 못했습니다.' };
+async function onListCommand(cmd) {
+  if (!/^[0-9a-f]{16}$/.test(cmd.id || '') || !['new', 'date', 'fill', 'nyaa'].includes(cmd.mode)) return;
+  if (cmd.target && cmd.target !== sync.state?.clientId) return;
+  const send = body => sync.request('POST', `/command/${cmd.id}`, body);
+  try { await send({ status: 'running' }); } catch { return; } // 다른 확장이 맡음
+  const finish = async body => { for (let i = 0; i < 3; i++) { try { await send(body); return; } catch (e) { if (e.status) return; await new Promise(r => setTimeout(r, 2000)); } } };
+  try { lock('collect'); } catch (e) { void finish({ status: 'error', message: e.message }); return; }
+  let progress = {}, challenge = false;
+  const beat = setInterval(() => {
+    send(challenge ? { status: 'challenge', message: 'PC 브라우저에서 Cloudflare 확인 화면을 통과해 주세요.', progress } : { status: 'progress', message: '', progress })
+      .then(job => { if (job.stop) collector.stop(); }, () => {});
+  }, 3000);
+  try {
+    const { finished } = await collectList({ mode: cmd.mode, untilDate: cmd.untilDate, maxPages: cmd.maxPages,
+      onProgress: p => { challenge = false; progress = { page: p.page, step: p.step, limit: p.limit, added: p.added }; }, onChallenge: () => { challenge = true; } });
+    const r = await finished;
+    clearInterval(beat);
+    const v = r.vault || {};
+    const result = { reason: r.reason, pages: r.pages, added: v.added || 0, updated: v.updated || 0, filled: v.filled || 0, records: v.records || 0 };
+    const ok = OK_REASONS.includes(r.reason) && !r.vaultError;
+    await finish({ status: ok ? 'done' : 'error', message: r.vaultError || (ok ? '' : REASON_TEXT[r.reason] || `수집하지 못했습니다(${r.reason}).`), result });
+  } catch (e) { clearInterval(beat); await finish({ status: 'error', message: e instanceof Error ? e.message : String(e) }); }
+  finally { clearInterval(beat); unlock('collect'); }
 }
 // FC2DB 정보 수집: 새 탭에서 work/{품번}/ 을 차례로 연다(fc2db-plan.md)
 async function startFc2({ windowId, max, ids }) {
@@ -112,6 +145,7 @@ async function fc2One({ id }) {
 // WEBUI 명령(서버 SSE): supjav에서 FC2 품번 검색 → 맞는 최신 글을 그 항목에 빈 칸만 채움. 여러 PC 중 먼저 맡은 하나만.
 async function onCommand(cmd) {
   if (cmd?.kind === 'njav') { if (/^[0-9a-f]{16}$/.test(cmd.id || '') && cmd.code && cmd.key && !(cmd.target && cmd.target !== sync.state?.clientId)) void runPreview(cmd, sync); return; }
+  if (cmd?.kind === 'supjav-list') { void onListCommand(cmd); return; }
   const javten = cmd?.kind === 'javten';
   if (!['supjav', 'javten'].includes(cmd?.kind) ||!/^[0-9a-f]{16}$/.test(cmd.id || '') || !FC2_KEY.test(cmd.code || '')) return;
   if (cmd.target && cmd.target !== sync.state?.clientId) return; // 다른 PC로 보낸 명령
