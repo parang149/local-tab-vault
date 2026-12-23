@@ -59,6 +59,22 @@ if (!window.__ltvPreview) {
     }
     return got;
   }
+  // 소리 없이 재생 누르기(ST·VOE·FST: 눌러야 주소가 나옴). click이면 재생 단추도. 사람 확인 화면은 건드리지 않음
+  function poke({ click }) {
+    const words = (document.body?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 50);
+    if (document.querySelector('iframe[src*="captcha"],iframe[src*="challenges.cloudflare"],.g-recaptcha,.h-captcha,.cf-turnstile') || /verify you are human|just a moment/i.test(document.title + words)) return `${location.host} 사람 확인 화면`;
+    const vs = [...document.querySelectorAll('video')]; let state = '';
+    for (const v of vs) v.muted = true;
+    try { if (W.jwplayer) { const p = W.jwplayer(); state = String(p.getState()); p.setMute(true); p.play(true); } } catch { /* 다른 재생기 */ }
+    for (const v of vs) if (v.paused) v.play().catch(() => {});
+    if (click && !vs.some(v => !v.paused && v.currentTime > 0)) document.querySelector('.play-overlay,.plyr-overlay,.plyr__control--overlaid,.vjs-big-play-button,.jw-icon-display,.play-button')?.click();
+    return vs.length || state ? `${location.host} ${state} ${words}`.trim() : '';
+  }
+  async function grab({ url, range }) {
+    const r = await pf(url, range ? { headers: { Range: range } } : {});
+    if (!r.ok || (range && r.status !== 206)) { try { r.body?.cancel(); } catch { /* 끝남 */ } return {}; }
+    return { b: new Uint8Array(structuredClone(await r.arrayBuffer())), total: +(r.headers.get('content-range') || '').split('/')[1] || 0 };
+  }
   async function probe({ url, quality }) {
     stopPlayer();
     const { segs } = await playlist(url, quality);
@@ -94,6 +110,9 @@ if (!window.__ltvPreview) {
   }
   browser.runtime.onMessage.addListener(m => {
     if (m.t === 'preview-source') return Promise.resolve({ source: njavSource(), title: document.title });
+    if (m.t === 'preview-poke') return Promise.resolve(poke(m));
+    if (m.t === 'preview-stop') { stopPlayer(); return Promise.resolve(true); }
+    if (m.t === 'preview-grab') return grab(m).catch(() => ({}));
     if (m.t === 'preview-play') return play(m).then(played => ({ played }), () => ({ played: 0 }));
     if (m.t === 'preview-probe') return probe(m).catch(e => ({ ok: false, message: e.message }));
     if (m.t === 'preview-run') return run(m).then(label => ({ ok: true, label }), e => ({ ok: false, message: e.message }));
