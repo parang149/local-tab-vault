@@ -694,8 +694,8 @@ ${item.url}`"
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="ghost" @click="edit.open = false">취소</UButton>
           <UButton :disabled="busy" @click="saveEdit">저장</UButton>
+          <UButton color="neutral" variant="ghost" @click="edit.open = false">취소</UButton>
         </div>
       </template>
     </UModal>
@@ -706,8 +706,8 @@ ${item.url}`"
       </template>
       <template #footer>
         <div class="flex w-full justify-end gap-2">
-          <UButton color="neutral" variant="ghost" @click="closeAsk(false)">취소</UButton>
           <UButton :color="ask.color" :disabled="!!ask.typed && ask.input !== ask.typed" @click="closeAsk(true)">{{ ask.confirm }}</UButton>
+          <UButton color="neutral" variant="ghost" @click="closeAsk(false)">취소</UButton>
         </div>
       </template>
     </UModal>

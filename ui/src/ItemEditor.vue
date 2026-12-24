@@ -198,8 +198,8 @@ function submit() {
         </template>
         <div class="actions">
           <slot name="extra" />
-          <UButton type="button" variant="ghost" color="neutral" @click="open = false">취소</UButton>
           <UButton type="submit" :loading="busy">저장</UButton>
+          <UButton type="button" variant="ghost" color="neutral" @click="open = false">취소</UButton>
         </div>
       </form>
     </template>
