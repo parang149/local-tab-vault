@@ -6,6 +6,7 @@ import { FcNyaa } from './fcnyaa.js';
 import { overlayApi } from './overlay-api.js';
 import { Fc2Runner, FC2_KEY, javtenSearchUrl, parseJavten } from './fc2db.js';
 import { runPreview } from './preview.js';
+import { findDates } from './dates.js';
 const collector = new Collector(new CollectorDB());
 const fc2 = new Fc2Runner(browser);
 const pages = ['ui/sidebar.html', 'ui/manager.html'].map(p => browser.runtime.getURL(p));
@@ -18,7 +19,7 @@ function lock(kind) {
   busy = kind; notify({ type: 'vault-busy', busy });
   clearTimeout(busyTimer); if (kind === 'capture') busyTimer = setTimeout(() => unlock('capture'), 120000); // 확인창을 닫지 않고 둔 경우 대비
 }
-function unlock(kind) { if (busy !== kind) return; busy = null; clearTimeout(busyTimer); notify({ type: 'vault-busy', busy }); }
+function unlock(kind) { if (busy !== kind) return; busy = null; clearTimeout(busyTimer); notify({ type: 'vault-busy', busy }); setTimeout(() => void fillDates(), 500); }
 // 서버 반영 기록(알림 없이 기록만): 확장 저장소에 최근 300개
 const LOG_KEY = 'sync-log';
 function syncLog(entry) {
@@ -26,9 +27,61 @@ function syncLog(entry) {
   console.info('[보관함 동기화]', line);
   try { const all = JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); all.push(line); localStorage.setItem(LOG_KEY, JSON.stringify(all.slice(-300))); } catch { /* 기록 실패는 무시 */ }
 }
+// 열린 탭 보관 뒤 업로드 날짜 채우기(dates.js). 남은 글은 확장 저장소에 두어 브라우저를 다시 켜면 이어서 하고, 다른 수집·보관을 시작하면 자리를 비켰다가 끝난 뒤 이어서 한다.
+const DATES_KEY = 'supjav-dates';
+let dates = null, datesHold = false, datesText = '';
+const pendingDates = () => { try { return JSON.parse(localStorage.getItem(DATES_KEY) || '[]'); } catch { return []; } };
+const savePending = list => localStorage.setItem(DATES_KEY, JSON.stringify(list));
+const datesState = () => ({ running: !!dates, text: datesText, left: pendingDates().length });
+const sayDates = text => { datesText = text; notify({ type: 'supjav-dates', ...datesState() }); };
+function addDates(list) {
+  if (!list?.length) return;
+  datesHold = false;
+  savePending([...new Map([...pendingDates(), ...list].map(t => [t.id, t])).values()]);
+}
+// 다른 작업이 시작되면 탭을 닫고 멈춘다(남은 글은 그대로)
+async function yieldDates() { if (!dates) return; dates.stop = true; if (dates.tabId != null) await browser.tabs.remove(dates.tabId).catch(() => {}); await dates.done; }
+async function stopDates() { savePending([]); await yieldDates(); sayDates('업로드 날짜 찾기를 중지했습니다. 남은 글은 supjav 빈 칸 채우기로 채울 수 있습니다.'); return datesState(); }
+async function fillDates() {
+  if (dates || busy || datesHold || !pendingDates().length) return;
+  const run = dates = { stop: false, tabId: null, done: null };
+  run.done = (async () => {
+    let keep = false, found = 0, missing = 0;
+    try {
+      const targets = await service.ready.then(() => service.run(() => service.stillDateless(pendingDates())));
+      savePending(targets);
+      if (!targets.length || run.stop) return;
+      const total = targets.length;
+      const step = () => sayDates(`업로드 날짜 찾는 중 ${found + missing}/${total} · 채움 ${found} · 못 찾음 ${missing}`);
+      const drop = id => { savePending(pendingDates().filter(t => t.id !== id)); step(); };
+      const tab = await browser.tabs.create({ url: 'about:blank', active: false });
+      run.tabId = tab.id;
+      if (run.stop) return;
+      const loader = currentTabLoader(browser, tab.id, { onChallenge: () => { void browser.tabs.update(tab.id, { active: true }).catch(() => {}); void browser.windows.update(tab.windowId, { focused: true }).catch(() => {}); sayDates('업로드 날짜를 찾는 탭에 사람 확인 화면이 떴습니다. 그 탭에서 직접 통과해 주세요(최대 3분).'); } });
+      step();
+      await findDates({ loader, targets, parse: html => new DOMParser().parseFromString(html, 'text/html'), delay: () => new Promise(r => setTimeout(r, 1000 + Math.random() * 500)), onStep: step,
+        onFound: async hit => { const r = await service.run(() => service.setPostDate(hit)); r.filled ? found++ : missing++; drop(hit.id); refreshViews(); },
+        onMissing: async id => { missing++; drop(id); } });
+      sayDates(`업로드 날짜 채움 ${found} · 못 찾음 ${missing}`);
+    } catch (e) {
+      if (run.stop) return;
+      datesHold = true; // 다음 탭 보관이나 브라우저를 다시 켤 때 이어서
+      keep = e?.reason === 'challenge';
+      const why = { challenge: '사람 확인 화면을 3분 안에 통과하지 못했습니다', structure: '목록을 읽지 못했습니다' }[e?.reason] || (e instanceof Error ? e.message : String(e));
+      sayDates(`업로드 날짜 찾기 멈춤: ${why} · 채움 ${found} · 남음 ${pendingDates().length}(다음 탭 보관 때 이어서 찾음)`);
+    } finally {
+      if (run.tabId != null && !keep) await browser.tabs.remove(run.tabId).catch(() => {});
+      dates = null; sync.flush();
+      notify({ type: 'supjav-dates', ...datesState() });
+      if (!datesHold && !run.stop) setTimeout(() => void fillDates(), 500); // 찾는 동안 더해진 글
+    }
+  })();
+  await run.done;
+}
 // supjav 수집: 지금 탭이 글 페이지면 그 글 하나만, 아니면 새 탭에서 목록 수집. 결과는 진행/완료 알림으로 보낸다.
 async function startHere({ windowId, mode, untilDate, maxPages }) {
   if (collector.running) throw new Error('이미 수집 중입니다.');
+  await yieldDates();
   lock('collect');
   try {
   const [tab] = await browser.tabs.query(Number.isInteger(windowId) ? { active: true, windowId } : { active: true, lastFocusedWindow: true });
@@ -84,6 +137,7 @@ async function onListCommand(cmd) {
   const send = body => sync.request('POST', `/command/${cmd.id}`, body);
   try { await send({ status: 'running' }); } catch { return; } // 다른 확장이 맡음
   const finish = async body => { for (let i = 0; i < 3; i++) { try { await send(body); return; } catch (e) { if (e.status) return; await new Promise(r => setTimeout(r, 2000)); } } };
+  await yieldDates();
   try { lock('collect'); } catch (e) { void finish({ status: 'error', message: e.message }); return; }
   let progress = {}, challenge = false;
   const beat = setInterval(() => {
@@ -105,6 +159,7 @@ async function onListCommand(cmd) {
 // FC2DB 정보 수집: 새 탭에서 work/{품번}/ 을 차례로 연다(fc2db-plan.md)
 async function startFc2({ windowId, max, ids }) {
   if (fc2.running) throw new Error('이미 FC2 정보를 수집 중입니다.');
+  await yieldDates();
   lock('collect');
   try {
     const { items } = await service.db.snapshot();
@@ -158,6 +213,7 @@ async function onCommand(cmd) {
   if (cmd.target && cmd.target !== sync.state?.clientId) return; // 다른 PC로 보낸 명령
   const report = body => sync.request('POST', `/command/${cmd.id}`, body).catch(() => {});
   try { await sync.request('POST', `/command/${cmd.id}`, { status: 'running' }); } catch { return; } // 다른 확장이 맡음
+  await yieldDates();
   try { lock('collect'); } catch (e) { void report({ status: 'error', message: e.message }); return; }
   let tab = null, keep = false, freeProxy = null;
   try {
@@ -239,9 +295,12 @@ browser.runtime.onMessage.addListener((message,sender) => {
   // 수집 목록 화면: 서버 보관함 기준(동기화 캐시)의 supjav 항목
   if (message?.action === 'busyState') return reply(Promise.resolve({ busy }));
   if (message?.action === 'syncLog') return reply(Promise.resolve(JSON.parse(localStorage.getItem(LOG_KEY) || '[]').slice(-50).reverse()));
+  if (message?.action === 'datesState') return reply(Promise.resolve(datesState()));
+  if (message?.action === 'datesStop') return reply(stopDates());
   if (message?.action === 'captureStart') return reply((async () => {
+    await yieldDates();
     lock('capture');
-    try { const r = await service.ready.then(() => service.run(() => service.capture(message.args || {}))); sync.flush(); refreshViews(); return r; }
+    try { const r = await service.ready.then(() => service.run(() => service.capture(message.args || {}))); addDates(r.dateless); sync.flush(); refreshViews(); return r; }
     catch (error) { unlock('capture'); throw error; }
   })());
   if (message?.action === 'captureClose') return reply((async () => {
@@ -249,6 +308,7 @@ browser.runtime.onMessage.addListener((message,sender) => {
     finally { unlock('capture'); }
   })());
   if (message?.action === 'tidyStart') return reply((async () => {
+    await yieldDates();
     lock('capture');
     try { return await service.ready.then(() => service.run(() => service.tidyPrepare(message.args || {}))); }
     catch (error) { unlock('capture'); throw error; }
@@ -271,7 +331,7 @@ const service = new VaultService(new VaultDB(), browser);
 const sync = new ServerSync(service.db, { exclusive: fn => service.run(fn), onChange: () => refreshViews(), onCommand: c => void onCommand(c), onStatus: info => void Promise.resolve(info).then(i => notify({ type: 'vault-sync-status', ...i })), log: syncLog });
 // 연동 준비(sync.start가 db.sync를 켬) 뒤에 품번을 채워야 바뀐 내용이 서버 대기열에 들어간다
 const configureOverlay = overlayApi(sync, service, browser);
-void service.ready.then(() => sync.start()).then(() => service.run(() => service.backfillCodes())).catch(() => {});
+void service.ready.then(() => sync.start()).then(() => service.run(() => service.backfillCodes())).catch(() => {}).then(() => void fillDates());
 // FC@nyaa: 같은 PC의 nyaa.exe와 연동 (예전 유저스크립트·AHK의 브라우저 쪽 일)
 const fc = new FcNyaa({ browser, onStatus: info => notify({ type: 'fc-status', ...info }),
   closeDone: tabId => service.closeDone(tabId),

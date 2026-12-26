@@ -119,7 +119,8 @@ export function currentTabLoader(api, tabId, { loadTimeout = 30000, solveTimeout
     async load(url, { onStage = () => {} } = {}) {
       const tab = await current();
       if (expected && clean(tab.url) !== expected) throw named('TabMoved', '수집 중에 탭이 다른 페이지로 이동했습니다.');
-      if (clean(tab.url) !== url) { const loaded = complete(loadTimeout, url); await api.tabs.update(tabId, { url }); await loaded; }
+      if (url.includes('?')) { const loaded = complete(loadTimeout); await api.tabs.update(tabId, { url }); await loaded; } // 검색 주소는 ?s= 가 달라 늘 새로 엶
+      else if (clean(tab.url) !== url) { const loaded = complete(loadTimeout, url); await api.tabs.update(tabId, { url }); await loaded; }
       else if (tab.status !== 'complete') await complete(loadTimeout);
       onStage('response', null);
       let page = await read();
@@ -133,7 +134,7 @@ export function currentTabLoader(api, tabId, { loadTimeout = 30000, solveTimeout
         }
         if (!CHALLENGE_TITLE.test(page.title)) { await wait(500); page = await read(); }
       }
-      expected = url;
+      expected = url.includes('?') ? null : url;
       return { status: null, ok: true, html: page.html };
     }
   };
@@ -228,12 +229,13 @@ export class Collector {
 }
 
 // 글 페이지(열린 탭)에서 썸네일·날짜 후보를 읽는 스크립트. 새로 받지 않고 이미 뜬 페이지만 읽는다.
+// 글 페이지엔 그 글의 날짜가 없고 .meta 날짜는 아래 추천 글의 것이라 읽지 않음(2026-12 확인). 날짜는 dates.js가 목록에서 찾음.
 export const POST_META_SCRIPT = `(() => {
   const q = s => document.querySelector(s);
   const pick = img => img && (img.getAttribute('data-original') || img.getAttribute('src')) || '';
   const body = [...document.querySelectorAll('article img, .post-content img, .content img')].map(pick).find(u => /img\.supjav\.com/.test(u)) || '';
   return { og: q('meta[property="og:image"]')?.content || q('link[rel="image_src"]')?.href || '', img: body,
-    published: q('meta[property="article:published_time"]')?.content || '', title: (q('h1')?.textContent || q('meta[property="og:title"]')?.content || document.title || '').trim().replace(/\\s+/g, ' ').slice(0, 1000), meta: (q('.post-meta, .meta, time, .date')?.textContent || '').slice(0, 300) };
+    published: q('meta[property="article:published_time"]')?.content || '', title: (q('h1')?.textContent || q('meta[property="og:title"]')?.content || document.title || '').trim().replace(/\\s+/g, ' ').slice(0, 1000) };
 })()`;
 
 export function parsePostMeta(raw) {

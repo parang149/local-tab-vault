@@ -492,3 +492,22 @@ test('queryItems minimum rating filter and counts', () => {
   assert.equal(r.total, 3);
   assert.equal(r.minRatingCounts['5'], 1);
 });
+
+test('탭 보관 뒤 날짜 없는 supjav 글을 돌려주고, 날짜는 빈 칸만·순서 번호는 그날 글끼리 채운다', async () => {
+  const f = fixture(0); await f.service.ready;
+  const at = Date.now(), base = { status: 'unread', note: '', tags: [], createdAt: at, updatedAt: at, lastViewedAt: null, completedAt: null, deletedAt: null, warning: false, sources: [], title: '' };
+  await f.db.commit({ items: [{ ...base, id: 'old', url: 'https://supjav.com/ja/701.html', supjav: { id: '701', thumb: null, date: '2026-12-01', seq: 9 } }] });
+  const tab = (id, url) => ({ id, windowId: 1, index: id, url, title: 'FC2PPV 493845' + id, pinned: false, mutedInfo: { muted: false }, cookieStoreId: null, incognito: false, status: 'complete' });
+  f.tabs.push(tab(1, 'https://supjav.com/ja/700.html'), tab(2, 'https://example.invalid/x'));
+  f.api.tabs.executeScript = async () => [{ og: '', img: 'https://img.supjav.com/a.jpg', published: '' }];
+  const r = await f.service.capture({ scope: 'all', windowId: 1, dedupe: true });
+  assert.deepEqual(r.dateless, [{ id: '700', code: '4938451' }]);
+  const hit = { id: '700', post: { id: '700', thumb: 'https://img.supjav.com/b.jpg', date: '2026-12-01' }, day: [{ id: '700', seq: 2 }, { id: '701', seq: 1 }, { id: '999', seq: 3 }] };
+  assert.deepEqual(await f.service.setPostDate(hit), { filled: true });
+  const by = Object.fromEntries((await f.db.snapshot()).items.map(i => [i.url, i.supjav]));
+  assert.deepEqual(by['https://supjav.com/ja/700.html'], { id: '700', thumb: 'https://img.supjav.com/a.jpg', date: '2026-12-01', seq: 2 });
+  assert.equal(by['https://supjav.com/ja/701.html'].seq, 1);
+  await f.service.setPostDate({ ...hit, post: { ...hit.post, date: '2020-01-01' }, day: null });
+  assert.equal((await f.db.snapshot()).items.find(i => i.url.includes('700')).supjav.date, '2026-12-01');
+  assert.deepEqual(await f.service.stillDateless(r.dateless), []);
+});

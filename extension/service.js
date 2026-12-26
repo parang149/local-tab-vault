@@ -26,6 +26,11 @@ function applyEdit(i, f, now) {
   if ('fc2' in f) { check(f.fc2 === null || (typeof f.fc2 === 'object' && !Array.isArray(f.fc2)), 'FC2 정보를 확인하세요.'); if (f.fc2 === null) delete i.fc2; else i.fc2 = f.fc2; }
   if ('meta' in f) { check(f.meta === null || (typeof f.meta === 'object' && !Array.isArray(f.meta)), '작품 정보를 확인하세요.'); if (f.meta === null) delete i.meta; else i.meta = f.meta; }
 }
+// 글 번호로 항목 찾기. 다른 supjav 글로 이미 묶인 항목은 뺌
+function byPostId(items, id) {
+  const live = items.filter(i => i.deletedAt === null);
+  return live.find(i => String(i.supjav?.id || postId(i.url) || '') === id) || live.find(i => !i.supjav?.id && !postId(i.url) && (i.urls || []).some(u => postId(u) === id)) || null;
+}
 export class VaultService {
   constructor(db, api) {
     this.db = db; this.api = api; this.session = crypto.randomUUID(); this.tail = Promise.resolve();
@@ -196,7 +201,29 @@ export class VaultService {
     check(sources.length > 0, loading ? `저장 대상 탭이 없습니다(로딩 중 ${loading}개 제외).` : '저장 대상 탭이 없습니다.');
     const meta = await this.readPostMeta(sources);
     const saved = await this.saveSources(sources, scope, dedupe, meta.map);
-    return { ...saved, created: saved.reused ? 0 : saved.created, loading, metaRead: meta.read, metaMissed: meta.missed };
+    return { ...saved, created: saved.reused ? 0 : saved.created, loading, metaRead: meta.read, metaMissed: meta.missed, dateless: await this.dateless(saved.id) };
+  }
+  // 이번에 보관한 supjav 글 중 업로드 날짜가 없는 것 [{ id: 글 번호, code }]
+  async dateless(jobId) {
+    const state = await this.db.snapshot(), refs = new Set(state.jobs.find(j => j.id === jobId)?.refs.map(r => r.itemId));
+    return state.items.filter(i => refs.has(i.id) && i.deletedAt === null && !i.supjav?.date).flatMap(i => { const id = i.supjav?.id || postId(i.url); return id ? [{ id: String(id), code: i.code || null }] : []; });
+  }
+  // 찾는 동안 날짜가 채워졌거나 지워진 글은 뺌(서버에서 다른 항목에 합쳐진 글은 주소 목록으로 찾음)
+  async stillDateless(list) {
+    const { items } = await this.db.snapshot();
+    return list.filter(t => { const it = byPostId(items, t.id); return it && !it.supjav?.date; });
+  }
+  // 업로드 날짜 채우기: 빈 칸만. 순서 번호(seq)는 그 날짜 글을 모두 봤을 때 그날 글끼리 맞게 다시 매김
+  async setPostDate({ id, post, day }) {
+    const { items } = await this.db.snapshot(), changed = new Set();
+    const it = byPostId(items, id);
+    if (it && !it.supjav?.date && fillSupjav(it, post)) changed.add(it);
+    for (const d of day || []) {
+      const x = byPostId(items, d.id);
+      if (x && String(x.supjav?.id) === d.id && x.supjav.date === post.date && x.supjav.seq !== d.seq) { x.supjav = { ...x.supjav, seq: d.seq }; changed.add(x); }
+    }
+    if (changed.size) await this.db.commit({ items: [...changed] });
+    return { filled: !!it?.supjav?.date };
   }
   // supjav 글 탭만, 이미 뜬 페이지에서 썸네일·날짜를 읽는다(새로 받지 않음). 내용이 안 올라온 탭(discarded)은 건너뛴다.
   async readPostMeta(sources) {

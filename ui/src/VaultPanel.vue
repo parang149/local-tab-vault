@@ -70,7 +70,7 @@ const tabs = computed(() => {
     { label: '전체', value: 'all' }, { label: `휴지통${c?.trash ? ` ${c.trash}` : ''}`, value: 'trash' },
   ]
 })
-const SORTS = [{ label: '최신순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }, { label: '별점순', value: 'rating' }]
+const SORTS = [{ label: '업로드순', value: 'newest' }, { label: '저장 순서', value: 'order' }, { label: '최근 확인', value: 'recent' }, { label: '별점순', value: 'rating' }]
 const STATUS = { unread: '미확인', reviewing: '확인 중', done: '완료' } as Record<string, string>
 watch(minRating, v => localStorage.setItem('vault-min-rating', v))
 watch([view, sort, source, got, minRating], () => { page.value = 1; selecting.value = false; void task(reload) })
@@ -245,16 +245,19 @@ const vaultBusy = ref<null | 'collect' | 'capture'>(null)
 const syncLogs = ref<any[]>([])
 const loadSyncLog = async () => { syncLogs.value = await rpc<any[]>('syncLog').catch(() => []) }
 const capturing = ref(false)
+// 탭 보관 뒤 업로드 날짜 찾기 진행
+const dates = ref<{ running: boolean; text: string; left: number }>({ running: false, text: '', left: 0 })
+const stopDates = () => void rpc<typeof dates.value>('datesStop').then(r => { dates.value = r }).catch(() => {})
 function capture() {
   if (capturing.value) return
   capturing.value = true
   void (async () => {
-    let saved: { id: string; captured: number; created: number; loading: number; metaRead?: number; metaMissed?: number } | null = null
+    let saved: { id: string; captured: number; created: number; loading: number; metaRead?: number; metaMissed?: number; dateless?: { id: string }[] } | null = null
     try {
       saved = await rpc('captureStart', { scope: scope.value, windowId: windowId.value, dedupe: true })
       await reload()
       const s = saved!
-      const head = `${s.captured}개 저장·검증 완료${s.loading ? ` · 로딩 중 ${s.loading}개 제외` : ''}${s.metaRead || s.metaMissed ? ` · 썸네일 읽음 ${s.metaRead} · 못 읽음 ${s.metaMissed}` : ''}`
+      const head = `${s.captured}개 저장·검증 완료${s.loading ? ` · 로딩 중 ${s.loading}개 제외` : ''}${s.metaRead || s.metaMissed ? ` · 썸네일 읽음 ${s.metaRead} · 못 읽음 ${s.metaMissed}` : ''}${s.dateless?.length ? ` · 업로드 날짜 찾을 글 ${s.dateless.length}개` : ''}`
       if (captureConfirm.value) {
         const ok = await confirmBox({ title: `탭 ${s.captured}개를 닫을까요?`, description: `${head}. 저장 뒤 바뀐 탭은 열어 둡니다.`, confirm: '탭 닫기', danger: true })
         if (ok === null) { await rpc('captureCancel'); say(`${head} · 탭은 닫지 않았습니다.`); return }
@@ -422,6 +425,7 @@ function onMessage(m: any) {
   if (m?.type === 'vault-sync-status') sync.value = m
   if (m?.type === 'fc-status') { const { type: _t, ...rest } = m; fc.value = rest }
   if (m?.type === 'vault-busy') vaultBusy.value = m.busy
+  if (m?.type === 'supjav-dates') dates.value = { running: m.running, text: m.text, left: m.left }
   if (m?.type === 'fc2-progress') Object.assign(fc2s, { running: true, status: `${m.done + 1}/${m.total} · ${m.code} 읽는 중… · fc2db ${m.ok} · FC2 ${m.fc2} · 보류 ${m.hold}`, error: false })
   if (m?.type === 'fc2-challenge') Object.assign(fc2s, { status: 'fc2db 탭에 사람 인증 화면이 떴습니다. 그 탭에서 직접 통과하면 이어서 진행합니다(최대 3분).', error: false })
   if (m?.type === 'fc2-one-done') { const t: Record<string, string> = { ok: 'fc2db에서 가져옴', fc2: 'FC2에서 가져옴', hold: 'fc2db·FC2 모두 없어 보류', challenge: '인증을 3분 안에 통과하지 않아 멈춤(탭은 열어 둠)', unknown: '페이지를 읽지 못함(탭은 열어 둠)', error: m.error || '실패' }; say(`${m.code} FC2 재수집: ${t[m.status] || m.status}`, !['ok', 'fc2', 'hold'].includes(m.status)); refreshSoon() }
@@ -434,6 +438,7 @@ const onChannel = (event: MessageEvent) => { if (event.data !== 'theme') refresh
 onMounted(() => {
   ext.runtime.onMessage.addListener(onMessage); changes?.addEventListener('message', onChannel)
   void rpc<{ busy: null | 'collect' | 'capture' }>('busyState').then(r => { vaultBusy.value = r.busy }).catch(() => {})
+  void rpc<typeof dates.value>('datesState').then(r => { dates.value = r }).catch(() => {})
   void task(async () => {
     windowId.value = (await ext.windows.getCurrent()).id
     { const st = await rpc<{ enabled: boolean; mode: 'tab' | 'vault' }>('autoSyncState'); autoSync.value = st.enabled; workMode.value = st.mode }
@@ -513,6 +518,10 @@ onBeforeUnmount(() => { ext.runtime.onMessage.removeListener(onMessage); changes
           :title="vaultBusy === 'collect' ? 'supjav 수집 중에는 쓸 수 없습니다' : '저장·검증 후 탭을 닫습니다'" @click="capture">열린 탭 보관</UButton>
         <UButton v-if="wide" size="md" color="neutral" variant="soft" icon="i-lucide-list-checks" :disabled="busy || capturing || vaultBusy === 'collect'"
           title="이미 보관함에 있는 탭만 확인 후 닫습니다(새로 저장하지 않음)" @click="tidy">정리</UButton>
+      </div>
+      <div v-if="show('capture') && dates.text" class="flex items-center gap-1.5 text-xs text-muted">
+        <span class="flex-1 min-w-0" aria-live="polite">{{ dates.text }}</span>
+        <UButton v-if="dates.running" size="xs" color="error" variant="soft" icon="i-lucide-square" @click="stopDates">중지</UButton>
       </div>
       <USwitch v-if="wide && show('capture')" v-model="captureConfirm" label="탭 닫기 전 확인창 띄우기" description="이 PC에만 적용됩니다." />
 
