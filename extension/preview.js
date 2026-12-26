@@ -49,6 +49,7 @@ export async function runPreview(cmd, sync) {
   try { await sync.request('POST', `/command/${cmd.id}`, { status: 'running' }); } catch { return; } // 다른 확장이 맡음
   const up = `${sync.state.url}/preview/${encodeURIComponent(cmd.key)}`;
   let tab = null, keep = false;
+  const fails = [];
   const go = async url => {
     const loaded = new Promise((resolve, reject) => {
       const done = (fn, v) => { clearTimeout(timer); browser.tabs.onUpdated.removeListener(u); browser.tabs.onRemoved.removeListener(r); fn(v); };
@@ -75,22 +76,31 @@ export async function runPreview(cmd, sync) {
     // 1) nJAV
     const slug = njavSlug(cmd.code);
     const tries = [cmd.njavUrl, `https://njavtv.com/ko/${slug}-uncensored-leak`, `https://njavtv.com/ko/${slug}`].filter(Boolean);
-    let nj = null;
-    // 페이지가 안 열리면(오류 화면은 확장이 못 읽음) 다음 주소로, 끝까지 없으면 supjav로
-    for (const u of tries) {
+    // 페이지가 안 열리면(오류 화면은 확장이 못 읽음) 다음 주소로. 영상 서버가 거절(403 등)해도 다음 주소로, 끝까지 안 되면 supjav로
+    const used = new Set();
+    const njav = async u => {
+      let p, src;
+      try { p = await go(u); await inject(0); src = (await send({ t: 'preview-source' }, 0))?.source; }
+      catch (e) { if (e.message === '받던 탭이 닫혔습니다.') throw e; return false; }
+      if (!src || used.has(src)) return false;
+      used.add(src);
+      try { await download(src, 0, /uncensored-leak/.test(p.url) ? 'njav 노모' : 'njav', p.url); return true; }
+      catch (e) {
+        if (e.message === '취소됨' || e.message === '받던 탭이 닫혔습니다.') throw e;
+        const why = `nJAV: ${e.message}`; if (!fails.includes(why)) fails.push(why);
+        return false;
+      }
+    };
+    for (const u of tries) if (await njav(u)) { void report({ status: 'done' }); return; }
+    if (!used.size) {
+      let hit = null;
       try {
-        const p = await go(u); await inject(0);
-        const s = await send({ t: 'preview-source' }, 0);
-        if (s?.source) { nj = { src: s.source, url: p.url, label: /uncensored-leak/.test(p.url) ? 'njav 노모' : 'njav' }; break; }
+        const p = await go(`https://njavtv.com/ko/search/${slug}`);
+        hit = p.links.map(l => l[0].split('#')[0]).filter(h => /njavtv\.com\/(dm\d+\/)?ko\//.test(h) && h.split('/').pop().startsWith(slug))
+          .sort((a, b) => /uncensored-leak/.test(b) - /uncensored-leak/.test(a))[0];
       } catch (e) { if (e.message === '받던 탭이 닫혔습니다.') throw e; }
+      if (hit && await njav(hit)) { void report({ status: 'done' }); return; }
     }
-    if (!nj) try {
-      const p = await go(`https://njavtv.com/ko/search/${slug}`);
-      const hit = p.links.map(l => l[0].split('#')[0]).filter(h => /njavtv\.com\/(dm\d+\/)?ko\//.test(h) && h.split('/').pop().startsWith(slug))
-        .sort((a, b) => /uncensored-leak/.test(b) - /uncensored-leak/.test(a))[0];
-      if (hit) { const q = await go(hit); await inject(0); const s = await send({ t: 'preview-source' }, 0); if (s?.source) nj = { src: s.source, url: q.url, label: 'njav' }; }
-    } catch (e) { if (e.message === '받던 탭이 닫혔습니다.') throw e; }
-    if (nj) { await download(nj.src, 0, nj.label, nj.url); void report({ status: 'done' }); return; }
     // 2) supjav: DB 주소 먼저, 없으면 검색 결과에서 같은 품번 글
     let posts = (cmd.supjav || []).filter(u => /^https:\/\/supjav\.com\//.test(u));
     if (!posts.length) {
@@ -99,8 +109,7 @@ export async function runPreview(cmd, sync) {
       const k = flat(cmd.code);
       posts = [...new Set(p.links.filter(([h, t]) => /supjav\.com\/(ja\/|ko\/|zh\/)?\d+\.html/.test(h) && flat(t).includes(k)).map(([h]) => h))].slice(0, 3);
     }
-    if (!posts.length) { void report({ status: 'missing' }); return; }
-    const fails = [];
+    if (!posts.length) { void report(fails.length ? { status: 'error', message: `${fails.join(' / ')} / supjav: 글 없음`.slice(0, 500) } : { status: 'missing' }); return; }
     for (const post of posts) {
       await go(post);
       const names = (await browser.tabs.executeScript(tab.id, { code: '[...document.querySelectorAll(".btn-server")].map(b => b.textContent.trim())' }))[0] || [];
@@ -158,7 +167,7 @@ export async function runPreview(cmd, sync) {
     }
     void report({ status: 'error', message: fails.length ? fails.join(' / ').slice(0, 500) : 'supjav 재생 서버에서 받지 못했습니다.' });
   } catch (e) {
-    void report({ status: 'error', message: e.message });
+    void report({ status: 'error', message: e.message === '취소됨' ? e.message : [...fails, e.message].join(' / ').slice(0, 500) });
   } finally {
     if (tab) { seen.delete(tab.id); unwatch(tab.id); if (!keep) void browser.tabs.remove(tab.id).catch(() => {}); }
   }
