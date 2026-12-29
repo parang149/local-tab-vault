@@ -5,8 +5,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const LAST = [/^st$/i, /^voe$/i, /^fst$/i];
 /** 재생을 눌러 줘야 하는 서버인지 */
 export const needsPlay = name => LAST.some(re => re.test(String(name).trim()));
-/** 재생 서버를 시도할 순서(번호): VAS 먼저, 나머지는 페이지 순서대로, 끝에 ST → VOE → FST */
-const rank = n => { n = String(n).trim(); if (/vas/i.test(n)) return 0; const i = LAST.findIndex(re => re.test(n)); return i < 0 ? 1 : 2 + i; };
+/** 재생 서버를 시도할 순서(번호): ST → VAS → 나머지(페이지 순서) → VOE → FST */
+const rank = n => { n = String(n).trim(); return /^st$/i.test(n) ? 0 : /vas/i.test(n) ? 1 : /^voe$/i.test(n) ? 3 : /^fst$/i.test(n) ? 4 : 2; };
 export const serverOrder = names => names.map((_, i) => i).sort((a, b) => rank(names[a]) - rank(names[b]) || a - b);
 
 // 받는 탭마다: 재생기 칸(supremejav와 그 안쪽)과 거기서 나온 영상 주소. 옆 광고 칸의 것은 안 잡음

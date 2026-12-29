@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 const ev = { addListener() {} };
 globalThis.browser ??= { webRequest: { onBeforeRequest: ev, onHeadersReceived: ev }, tabs: { onCreated: ev } };
 const { fmp4Jobs, needsPlay, pickVariant, serverOrder } = await import('../extension/preview-more.js');
-test('재생 서버 순서: VAS 먼저, ST → VOE → FST는 맨 뒤', () => {
+test('재생 서버 순서: ST → VAS → 나머지 → VOE → FST', () => {
   const o = n => serverOrder(n).map(i => n[i]).join();
   assert.equal(o(['FST', 'ST', 'VOE']), 'ST,VOE,FST');
-  assert.equal(o(['FST', 'EVS', 'VOE', 'TV', 'ST', 'VAS']), 'VAS,EVS,TV,ST,VOE,FST');
+  assert.equal(o(['FST', 'EVS', 'VOE', 'TV', 'ST', 'VAS']), 'ST,VAS,EVS,TV,VOE,FST');
   assert.ok(needsPlay(' ST ') && needsPlay('voe') && !needsPlay('EVS') && !needsPlay('VAS'));
 });
 test('fMP4 목록: 화질과 소리 목록 고르기, 시작 조각 먼저', () => {

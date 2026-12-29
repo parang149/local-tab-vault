@@ -204,7 +204,7 @@ export async function runPreview(cmd, sync) {
     for (const post of posts) {
       await go(post);
       const { servers } = await readServers(tab);
-      // CD가 여러 개면 CD 1부터. VAS가 있으면 맨 먼저, 나머지는 페이지 순서대로, 재생을 눌러야 하는 ST → VOE → FST는 맨 뒤
+      // CD가 여러 개면 CD 1부터. 순서는 serverOrder(ST → VAS → 나머지 → VOE → FST)
       const order = serverOrder(servers.map(v => v.name)).sort((a, b) => servers[a].cd - servers[b].cd);
       for (const i of order) {
         if (await take(x, servers[i], post)) { void report({ status: 'done' }); return; }
