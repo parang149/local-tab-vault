@@ -29,7 +29,7 @@ browser.webRequest.onHeadersReceived.addListener(d => {
 // 재생을 누르는 동안 받는 탭이 연 새 탭(광고)은 닫음
 browser.tabs.onCreated.addListener(t => { if (tabs.get(t.openerTabId)?.guard) void browser.tabs.remove(t.id).catch(() => {}); });
 
-/** c: { tab, click, send, inject, front, quality, up, source, post, take } — 받으면 끝, 못 받으면 이유를 던짐 */
+/** c: { tab, click, send, inject, front, quality, up, extra, source, post, take, measure } — measure가 있으면 화질만 알려 주고 끝. 받으면 끝, 못 받으면 이유를 던짐 */
 export async function fromPlayer(c) {
   const s = tabs.get(c.tab.id), tried = new Set(); let why = '', info = [];
   const poke = async click => {
@@ -53,7 +53,7 @@ export async function fromPlayer(c) {
       // 화질 묶음(master)이 있으면 그것만: 낱개 목록은 영상만 있고 소리가 없을 수 있음
       const hls = s.list.filter(x => x.type === 'hls').reverse(), master = hls.filter(x => /master|playlist/i.test(x.url));
       for (const x of [...(master.length ? master : hls), ...s.list.filter(x => x.type === 'mp4').reverse()].filter(x => !tried.has(x))) {
-        try { await (x.type === 'mp4' ? saveMp4(c, x) : saveHls(c, x)); return; }
+        try { if (c.measure) return c.measure(await height(c, x)); await (x.type === 'mp4' ? saveMp4(c, x) : saveHls(c, x)); return; }
         catch (e) { if (e.message === '취소됨' || e.old) throw e; why = e.message; }
       }
       for (const x of s.list) tried.add(x);
@@ -85,7 +85,7 @@ async function upload(c, x, jobs, n, start) {
     if (!r.ok) throw Error(`서버 HTTP ${r.status}`);
     return r;
   };
-  const r = await post('/start', { ...start, source: c.source, url: c.post, total: jobs.length }, true);
+  const r = await post('/start', { ...c.extra, ...start, source: c.source, url: c.post, total: jobs.length }, true);
   if (r.status !== 200) throw Object.assign(Error('서버를 0.8.35 이상으로 업데이트해야 받을 수 있습니다.'), { old: true });
   const get = async (j, k) => {
     for (let t = 1; ; t++) {
@@ -102,11 +102,15 @@ async function upload(c, x, jobs, n, start) {
   await post('/finish', {}, true);
 }
 
-async function saveMp4(c, x) {
+async function checkMp4(c, x) {
   const { b, total } = await grab(c, x.frameId, x.url, 'bytes=0-1023');
   if (box(b) !== 'ftyp') throw Error('영상 아님');
   if (!total) throw Error('전체 크기를 알 수 없음');
   if (total < 15 * MB) throw Error('너무 작음(광고로 보임)');
+  return total;
+}
+async function saveMp4(c, x) {
+  const total = await checkMp4(c, x);
   const jobs = []; for (let a = 0; a < total; a += PART) { const e = Math.min(a + PART, total) - 1; jobs.push({ url: x.url, range: `bytes=${a}-${e}`, size: e - a + 1 }); }
   await c.stop(x.frameId);
   await upload(c, x, jobs, 1, { format: 'mp4', quality: '' }); // 2개씩 받아도 빨라지지 않음(시험)
@@ -130,11 +134,24 @@ export function pickVariant(t, base, quality) {
   const uri = (media.find(l => /DEFAULT=YES/.test(l)) || media[0])?.match(/URI="([^"]+)"/)?.[1];
   return { ...v, audio: uri ? new URL(uri, base).href : null };
 }
+const long = t => [...t.matchAll(/#EXTINF:([\d.]+)/g)].reduce((a, m) => a + +m[1], 0);
+/** 받지 않고 화질만: 묶음 목록에 적힌 것, 없으면 재생기가 읽은 영상 높이 */
+async function height(c, x) {
+  if (x.type === 'mp4') await checkMp4(c, x);
+  else {
+    let t = await text(c, x, x.url); const v = pickVariant(t, x.url, 'src');
+    if (v) t = await text(c, x, v.url);
+    if (long(t) < 180) throw Error('너무 짧음(광고로 보임)');
+    if (v?.h) return v.h;
+  }
+  await c.inject(x.frameId);
+  return (await c.send({ t: 'preview-height' }, x.frameId).catch(() => null))?.h || 0;
+}
 async function saveHls(c, x) {
   let t = await text(c, x, x.url), url = x.url;
   const v = pickVariant(t, x.url, c.quality);
   if (v) { url = v.url; t = await text(c, x, url); }
-  const duration = [...t.matchAll(/#EXTINF:([\d.]+)/g)].reduce((a, m) => a + +m[1], 0);
+  const duration = long(t);
   if (duration < 180) throw Error('너무 짧음(광고로 보임)');
   if (!/#EXT-X-MAP:/.test(t)) return c.take(x);
   if (!v) throw Error('소리 목록을 찾지 못함');

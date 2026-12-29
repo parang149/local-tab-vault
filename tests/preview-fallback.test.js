@@ -15,7 +15,7 @@ globalThis.browser = {
       if (!code) return [];
       if (code.includes('document.links')) return [{ url, title: '', links: site.links?.(url) || [] }];
       if (code.includes('.click()')) { request.fire({ tabId: 1, frameId: 0, url: 'https://cdn.invalid/master.m3u8', type: 'xmlhttprequest' }); return []; }
-      return [['EVS']];
+      return [[[['EVS', 1]], 1]];
     },
     sendMessage: async (id, m) => m.t === 'preview-source' ? { source: site.njav[url] || null } : m.t === 'preview-probe' ? { ok: true } : m.t === 'preview-run' ? (site.runs.push(m.total.source), site.run(m)) : {}
   }

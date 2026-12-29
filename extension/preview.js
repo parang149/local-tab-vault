@@ -44,12 +44,8 @@ async function playFirst(tab, send, frameId) {
   return await play(8) || withFront(tab, () => play(15));
 }
 
-export async function runPreview(cmd, sync) {
-  const report = body => sync.request('POST', `/command/${cmd.id}`, body).catch(() => {});
-  try { await sync.request('POST', `/command/${cmd.id}`, { status: 'running' }); } catch { return; } // 다른 확장이 맡음
-  const up = `${sync.state.url}/preview/${encodeURIComponent(cmd.key)}`;
-  let tab = null, keep = false;
-  const fails = [];
+/** 받는 탭 하나로 하는 일. o: { quality, up, fails, extra(시작할 때 같이 보낼 값), strict(본편: 광고처럼 짧은 영상 거름) } */
+function page(tab, o) {
   const go = async url => {
     const loaded = new Promise((resolve, reject) => {
       const done = (fn, v) => { clearTimeout(timer); browser.tabs.onUpdated.removeListener(u); browser.tabs.onRemoved.removeListener(r); fn(v); };
@@ -63,16 +59,117 @@ export async function runPreview(cmd, sync) {
   };
   const inject = frameId => browser.tabs.executeScript(tab.id, { file: '/preview-frame.js', frameId });
   const send = (m, frameId) => browser.tabs.sendMessage(tab.id, m, { frameId });
-  const download = async (url, frameId, source, pageUrl) => {
+  const x = { ...o, tab, go, inject, send };
+  x.download = async (url, frameId, source, pageUrl) => {
     // 재생기 칸이 그새 바뀌어 없어졌으면(Invalid frame IDs) 페이지 맨 위에서 받음
     try { await inject(frameId); } catch { frameId = 0; await inject(0); }
-    const r = await send({ t: 'preview-run', url, quality: cmd.quality || '720', up, total: { source, url: pageUrl } }, frameId);
+    const r = await send({ t: 'preview-run', url, quality: o.quality, up: o.up, total: { ...x.extra, source, url: pageUrl } }, frameId);
     if (!r?.ok) throw new Error(r?.message || '받기 실패');
   };
+  return x;
+}
+const CHALLENGE = /just a moment|attention required/i;
+const stops = e => e.message === '취소됨' || e.message === '받던 탭이 닫혔습니다.';
+function challenged(x, keep) { keep(); void browser.tabs.update(x.tab.id, { active: true }); throw new Error('supjav Cloudflare 확인 화면: 브라우저에서 통과해 주세요.'); }
+/** supjav 글: DB 주소 먼저, 없으면 검색 결과에서 같은 품번 글 */
+async function findPosts(x, cmd, keep) {
+  const posts = (cmd.supjav || []).filter(u => /^https:\/\/supjav\.com\//.test(u));
+  if (posts.length) return posts;
+  const word = String(cmd.code).replace(/^fc2[-_ ]?ppv[-_ ]?(?=\d)/i, ''); // FC2는 글마다 표기가 달라 번호로만 찾음
+  const p = await x.go(`https://supjav.com/ja/?s=${encodeURIComponent(word)}`);
+  if (CHALLENGE.test(p.title)) challenged(x, keep);
+  const k = flat(word);
+  return [...new Set(p.links.filter(([h, t]) => /supjav\.com\/(ja\/|ko\/|zh\/)?\d+\.html/.test(h) && flat(t).includes(k)).map(([h]) => h))].slice(0, 3);
+}
+/** 글의 재생 서버 단추(페이지 순서): CD가 여러 개면 CD마다 .cd-server 칸이 따로 있음(안 보이는 칸도 누를 수 있음) */
+async function readServers(tab) {
+  const [rows, cds] = (await browser.tabs.executeScript(tab.id, { code: '(() => { const g = [...document.querySelectorAll(".cd-server")]; return [[...document.querySelectorAll(".btn-server")].map(b => [b.textContent.trim(), Math.max(0, g.indexOf(b.closest(".cd-server"))) + 1]), Math.max(1, g.length, document.querySelectorAll(".btn-cd").length)]; })()' }))[0] || [[], 1];
+  return { servers: rows.map(([name, cd], i) => ({ name, cd, i })), cds };
+}
+/** 서버 단추를 누르고 재생기가 부른 재생 목록을 모음(고른 순서대로) */
+async function openServer(x, s) {
+  const list = seen.get(x.tab.id);
+  // 앞 서버·앞 CD의 재생기가 남아 있으면 그 주소가 섞일 수 있음 → 재생기를 치우고 새로 엶
+  await clearPlayer(x); list.length = 0;
+  await clickServer(x, s);
+  // 재생기가 목록을 여러 개 쓰기도 함(EVS: 앞 목록이 가짜 그림 조각이면 다른 CDN 목록으로 바꿈) → 첫 목록이 잡힌 뒤 8초 더 모음
+  let first = -1;
+  for (let t = 0; t < 60; t++) {
+    await sleep(1000);
+    if (list.length && first < 0) first = t;
+    if (first >= 0 && t - first >= 8) break;
+  }
+  // 화질 묶음 목록(master)을 먼저(설정 화질을 고름), 그 안에서는 나중에 잡힌 것부터(마지막에 쓴 목록)
+  const isMaster = v => /master|playlist/i.test(v.url), fresh = [...list];
+  return [...fresh.filter(isMaster).reverse(), ...fresh.filter(v => !isMaster(v)).reverse()];
+}
+const clickServer = (x, s) => browser.tabs.executeScript(x.tab.id, { code: `document.querySelectorAll(".btn-server")[${s.i}].click()` });
+const clearPlayer = x => browser.tabs.executeScript(x.tab.id, { code: 'document.querySelector("#dz_video")?.replaceChildren()' }).then(() => sleep(500));
+/** 첫 조각이 실제 영상인 목록 하나. 없으면 why */
+async function firstReal(x, list) {
+  let why = '';
+  for (const v of list) {
+    try { await x.inject(v.frameId); } catch { v.frameId = 0; await x.inject(0).catch(() => {}); }
+    const r = await x.send({ t: 'preview-probe', url: v.url, quality: x.quality }, v.frameId).catch(e => ({ ok: false, message: e.message }));
+    if (r?.ok && x.strict && r.duration < 180) { why = '너무 짧음(광고로 보임)'; continue; }
+    if (r?.ok) return { v, h: r.h || 0 };
+    why = r?.message || why;
+  }
+  return { why };
+}
+const player = (x, s, source, post, extra) => ({ tab: x.tab, click: () => clickServer(x, s), send: x.send, inject: x.inject, front: fn => withFront(x.tab, fn), stop: f => x.send({ t: 'preview-stop' }, f).catch(() => {}), quality: x.quality, up: x.up, extra: x.extra, source, post, ...extra });
+/** 서버 하나에서 받기. 받았으면 true, 못 받으면 이유를 fails에 */
+async function take(x, s, post) {
+  const { name } = s, { fails } = x;
+  if (needsPlay(name)) {
+    const source = `supjav ${name.toUpperCase()}`;
+    try {
+      await clearPlayer(x);
+      await fromPlayer(player(x, s, source, post, { take: async v => {
+        await x.inject(v.frameId);
+        const r = await x.send({ t: 'preview-probe', url: v.url, quality: x.quality }, v.frameId);
+        if (!r?.ok) throw new Error(r?.message || '영상 아님');
+        await x.download(v.url, v.frameId, source, post);
+      } }));
+      return true;
+    } catch (e) { fails.push(`${name}: ${e.message}`); if (stops(e)) throw e; return false; }
+  }
+  const list = await openServer(x, s);
+  if (!list.length) { fails.push(`${name}: 영상 주소 없음`); return false; }
+  // VAS만 받기 전에 먼저 재생(재생하면 빨라짐). EVS 등은 재생이 잘 막혀서 바로 받음
+  let note = '';
+  if (/vas/i.test(name)) {
+    const pf = list[0];
+    try { await x.inject(pf.frameId); } catch { pf.frameId = 0; await x.inject(0).catch(() => {}); }
+    const played = await playFirst(x.tab, x.send, pf.frameId);
+    note = played >= 1 ? ` · 재생 ${Math.round(played)}초` : ' · 재생 안 됨';
+  }
+  const { v, why } = await firstReal(x, list);
+  if (!v) { fails.push(`${name}${note}: ${why || '영상 아님'}`); return false; }
+  try { await x.download(v.url, v.frameId, `supjav ${name}${note}`, post); return true; }
+  catch (e) { fails.push(`${name}: ${e.message}`); if (stops(e)) throw e; return false; }
+}
+/** 받지 않고 그 서버의 가장 높은 화질만 알아봄. 재생은 되는데 화질을 모르면 0, 안 되면 -1 */
+async function measure(x, s) {
+  try {
+    if (needsPlay(s.name)) { let h = 0; await clearPlayer(x); await fromPlayer(player(x, s, '', '', { measure: v => { h = v; } })); return h; }
+    const r = await firstReal(x, await openServer(x, s));
+    return r.v ? r.h : -1;
+  } catch (e) { if (stops(e)) throw e; return -1; }
+}
+
+export async function runPreview(cmd, sync) {
+  const report = body => sync.request('POST', `/command/${cmd.id}`, body).catch(() => {});
+  try { await sync.request('POST', `/command/${cmd.id}`, { status: 'running' }); } catch { return; } // 다른 확장이 맡음
+  const up = `${sync.state.url}/preview/${encodeURIComponent(cmd.key)}`;
+  let tab = null, keep = false;
+  const fails = [];
+  let x, go, inject, send, download;
   try {
     tab = await browser.tabs.create({ url: 'about:blank', active: false });
     await browser.tabs.update(tab.id, { muted: true }).catch(() => {}); // 탭 자체를 음소거(재생할 때 소리 안 나게)
     seen.set(tab.id, []); watch(tab.id);
+    x = page(tab, { quality: cmd.quality || '720', up, fails }); ({ go, inject, send, download } = x);
     // 1) nJAV
     const slug = njavSlug(cmd.code);
     const tries = [cmd.njavUrl, `https://njavtv.com/ko/${slug}-uncensored-leak`, `https://njavtv.com/ko/${slug}`].filter(Boolean);
@@ -102,67 +199,15 @@ export async function runPreview(cmd, sync) {
       if (hit && await njav(hit)) { void report({ status: 'done' }); return; }
     }
     // 2) supjav: DB 주소 먼저, 없으면 검색 결과에서 같은 품번 글
-    let posts = (cmd.supjav || []).filter(u => /^https:\/\/supjav\.com\//.test(u));
-    if (!posts.length) {
-      const p = await go(`https://supjav.com/ja/?s=${encodeURIComponent(cmd.code)}`);
-      if (/just a moment|attention required/i.test(p.title)) { keep = true; void browser.tabs.update(tab.id, { active: true }); throw new Error('supjav Cloudflare 확인 화면: 브라우저에서 통과해 주세요.'); }
-      const k = flat(cmd.code);
-      posts = [...new Set(p.links.filter(([h, t]) => /supjav\.com\/(ja\/|ko\/|zh\/)?\d+\.html/.test(h) && flat(t).includes(k)).map(([h]) => h))].slice(0, 3);
-    }
+    const posts = await findPosts(x, cmd, () => { keep = true; });
     if (!posts.length) { void report(fails.length ? { status: 'error', message: `${fails.join(' / ')} / supjav: 글 없음`.slice(0, 500) } : { status: 'missing' }); return; }
     for (const post of posts) {
       await go(post);
-      const names = (await browser.tabs.executeScript(tab.id, { code: '[...document.querySelectorAll(".btn-server")].map(b => b.textContent.trim())' }))[0] || [];
-      // VAS가 있으면 맨 먼저, 나머지는 페이지 순서대로, 재생을 눌러야 하는 ST → VOE → FST는 맨 뒤
-      for (const i of serverOrder(names)) {
-        const from = seen.get(tab.id).length;
-        const click = () => browser.tabs.executeScript(tab.id, { code: `document.querySelectorAll(".btn-server")[${i}].click()` });
-        if (needsPlay(names[i])) {
-          const source = `supjav ${names[i].toUpperCase()}`;
-          try {
-            await fromPlayer({ tab, click, send, inject, front: fn => withFront(tab, fn), stop: f => send({ t: 'preview-stop' }, f).catch(() => {}), quality: cmd.quality || '720', up, source, post,
-              take: async x => {
-                await inject(x.frameId);
-                const r = await send({ t: 'preview-probe', url: x.url, quality: cmd.quality || '720' }, x.frameId);
-                if (!r?.ok) throw new Error(r?.message || '영상 아님');
-                await download(x.url, x.frameId, source, post);
-              } });
-            void report({ status: 'done' }); return;
-          } catch (e) { fails.push(`${names[i]}: ${e.message}`); if (e.message === '취소됨' || e.message === '받던 탭이 닫혔습니다.') throw e; }
-          continue;
-        }
-        await click();
-        // 재생기가 목록을 여러 개 쓰기도 함(EVS: 앞 목록이 가짜 그림 조각이면 다른 CDN 목록으로 바꿈) → 첫 목록이 잡힌 뒤 8초 더 모음
-        let first = -1;
-        for (let t = 0; t < 60; t++) {
-          await sleep(1000);
-          if (seen.get(tab.id).length > from && first < 0) first = t;
-          if (first >= 0 && t - first >= 8) break;
-        }
-        const fresh = seen.get(tab.id).slice(from);
-        if (!fresh.length) { fails.push(`${names[i]}: 영상 주소 없음`); continue; }
-        // 마지막에 쓴 목록부터, 첫 조각이 실제 영상인 것만 받음
-        // 화질 묶음 목록(master)을 먼저(설정 화질을 고름), 그 안에서는 나중에 잡힌 것부터
-        const isMaster = v => /master|playlist/i.test(v.url);
-        const list = [...fresh.filter(isMaster).reverse(), ...fresh.filter(v => !isMaster(v)).reverse()];
-        // VAS만 받기 전에 먼저 재생(재생하면 빨라짐). EVS 등은 재생이 잘 막혀서 바로 받음
-        let note = '';
-        if (/vas/i.test(names[i])) {
-          const pf = list[0];
-          try { await inject(pf.frameId); } catch { pf.frameId = 0; await inject(0).catch(() => {}); }
-          const played = await playFirst(tab, send, pf.frameId);
-          note = played >= 1 ? ` · 재생 ${Math.round(played)}초` : ' · 재생 안 됨';
-        }
-        let x = null, why = '';
-        for (const v of list) {
-          try { await inject(v.frameId); } catch { v.frameId = 0; await inject(0).catch(() => {}); }
-          const r = await send({ t: 'preview-probe', url: v.url, quality: cmd.quality || '720' }, v.frameId).catch(e => ({ ok: false, message: e.message }));
-          if (r?.ok) { x = v; break; }
-          why = r?.message || why;
-        }
-        if (!x) { fails.push(`${names[i]}${note}: ${why || '영상 아님'}`); continue; }
-        try { await download(x.url, x.frameId, `supjav ${names[i]}${note}`, post); void report({ status: 'done' }); return; }
-        catch (e) { fails.push(`${names[i]}: ${e.message}`); if (e.message === '취소됨') throw e; }
+      const { servers } = await readServers(tab);
+      // CD가 여러 개면 CD 1부터. VAS가 있으면 맨 먼저, 나머지는 페이지 순서대로, 재생을 눌러야 하는 ST → VOE → FST는 맨 뒤
+      const order = serverOrder(servers.map(v => v.name)).sort((a, b) => servers[a].cd - servers[b].cd);
+      for (const i of order) {
+        if (await take(x, servers[i], post)) { void report({ status: 'done' }); return; }
       }
     }
     void report({ status: 'error', message: fails.length ? fails.join(' / ').slice(0, 500) : 'supjav 재생 서버에서 받지 못했습니다.' });
@@ -171,4 +216,55 @@ export async function runPreview(cmd, sync) {
   } finally {
     if (tab) { seen.delete(tab.id); unwatch(tab.id); if (!keep) void browser.tabs.remove(tab.id).catch(() => {}); }
   }
+}
+
+/** 본편 받기 명령(supjav-full): supjav 글의 CD마다 서버들의 화질을 비교해 가장 높은 곳에서 받음 */
+export async function runFull(cmd, sync) {
+  const report = body => sync.request('POST', `/command/${cmd.id}`, body).catch(() => {});
+  try { await sync.request('POST', `/command/${cmd.id}`, { status: 'running' }); } catch { return; } // 다른 확장이 맡음
+  const up = `${sync.state.url}/preview/${encodeURIComponent(cmd.key)}`;
+  const post = async (path, body) => {
+    const r = await fetch(up + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.status === 410) throw new Error('취소됨');
+    if (!r.ok) throw new Error(`서버 HTTP ${r.status}`);
+  };
+  let tab = null, keep = false;
+  const have = new Set(cmd.have || []), missing = new Map(); let cds = 0;
+  try {
+    tab = await browser.tabs.create({ url: 'about:blank', active: false });
+    await browser.tabs.update(tab.id, { muted: true }).catch(() => {});
+    seen.set(tab.id, []); watch(tab.id);
+    const x = page(tab, { quality: 'src', up, fails: [], extra: {}, strict: true });
+    await post('/note', { text: 'supjav 글 찾는 중' });
+    const posts = await findPosts(x, cmd, () => { keep = true; });
+    if (!posts.length) { void report({ status: 'missing' }); return; }
+    for (const url of posts) {
+      const p = await x.go(url);
+      if (CHALLENGE.test(p.title)) challenged(x, () => { keep = true; });
+      const r = await readServers(tab);
+      if (!r.servers.length) continue;
+      if (!cds) { cds = r.cds; for (let cd = 1; cd <= cds; cd++) if (!have.has(cds > 1 ? cd : 0)) missing.set(cd, []); }
+      else if (r.cds !== cds) continue; // 다르게 나눈 글은 번호가 안 맞음
+      for (const [cd, why] of [...missing]) {
+        const own = r.servers.filter(s => s.cd === cd), at = cds > 1 ? `CD ${cd}/${cds} · ` : '';
+        const list = serverOrder(own.map(s => s.name)).map(i => own[i]);
+        x.fails = []; x.extra = { cd, cds };
+        if (list.length > 1) {
+          for (const s of list) { await post('/note', { text: `${at}화질 확인 중(${s.name})` }); s.h = await measure(x, s); }
+          list.sort((a, b) => b.h - a.h); // 같으면 원래 순서(정렬이 순서를 지킴)
+        }
+        let ok = false;
+        for (const s of list) {
+          await post('/note', { text: `${at}${s.name}${s.h > 0 ? ` ${s.h}p` : ''} 여는 중` });
+          if (ok = await take(x, s, url)) break;
+        }
+        if (ok) missing.delete(cd); else why.push(...(x.fails.length ? x.fails : ['재생 서버 없음']));
+      }
+      if (!missing.size) break;
+    }
+    if (!cds) throw new Error('supjav 글에 재생 서버가 없습니다.');
+    await post('/end', { cds, missing: [...missing].map(([cd, why]) => ({ cd, message: why.join(' / ').slice(0, 300) })) });
+    void report({ status: 'done' });
+  } catch (e) { void report({ status: 'error', message: String(e.message).slice(0, 500) }); }
+  finally { if (tab) { seen.delete(tab.id); unwatch(tab.id); if (!keep) void browser.tabs.remove(tab.id).catch(() => {}); } }
 }

@@ -75,11 +75,15 @@ if (!window.__ltvPreview) {
     if (!r.ok || (range && r.status !== 206)) { try { r.body?.cancel(); } catch { /* 끝남 */ } return {}; }
     return { b: new Uint8Array(structuredClone(await r.arrayBuffer())), total: +(r.headers.get('content-range') || '').split('/')[1] || 0 };
   }
+  const seenHeight = () => Math.max(0, ...[...document.querySelectorAll('video')].map(v => v.videoHeight || 0));
+  // 재생기가 읽은 영상 높이(최대 6초 기다림)
+  async function height() { for (let n = 0; n < 12 && !seenHeight(); n++) await new Promise(r => setTimeout(r, 500)); return { h: seenHeight() }; }
   async function probe({ url, quality }) {
+    const shown = seenHeight();
     stopPlayer();
-    const { segs } = await playlist(url, quality);
+    const { segs, label, duration } = await playlist(url, quality);
     let b
-    for (let n = 0; n < 4; n++) { b = await bin(segs[0]); if (realStart(b) >= 0) return { ok: true }; await new Promise(r => setTimeout(r, 1000 * (n + 1))) }
+    for (let n = 0; n < 4; n++) { b = await bin(segs[0]); if (realStart(b) >= 0) return { ok: true, h: parseInt(label) || shown, duration }; await new Promise(r => setTimeout(r, 1000 * (n + 1))) }
     return { ok: false, message: `영상 아님(앞부분 ${hex(b)})` };
   }
   async function run({ url, quality, up, total }) {
@@ -111,6 +115,7 @@ if (!window.__ltvPreview) {
   browser.runtime.onMessage.addListener(m => {
     if (m.t === 'preview-source') return Promise.resolve({ source: njavSource(), title: document.title });
     if (m.t === 'preview-poke') return Promise.resolve(poke(m));
+    if (m.t === 'preview-height') return height();
     if (m.t === 'preview-stop') { stopPlayer(); return Promise.resolve(true); }
     if (m.t === 'preview-grab') return grab(m).catch(() => ({}));
     if (m.t === 'preview-play') return play(m).then(played => ({ played }), () => ({ played: 0 }));
